@@ -10,14 +10,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dimitriostzr/flosforge-arem-rm-tablet-helper/releases/latest"><b>Download the latest release</b></a> for macOS, Windows and Linux
-  · <a href="#build-it-yourself">or build it yourself</a>
+  <a href="#build-it-yourself"><b>Build it yourself</b></a> for macOS, Windows and Linux
+  · <a href="#get-it">why there are no ready-made downloads</a>
 </p>
 
 > **A note on this project:** I built FlosForge ArEm Buddy for my own reMarkable and decided to share it openly under
-> the MIT License. It's a personal project, provided as-is. You're welcome to [download it](#get-it), use it, and
-> [fork it](#fork-it) to change or extend it however you like. [Bug reports](#reporting-a-bug) are welcome; the
-> repository doesn't take pull requests, so forking is the way to change it.
+> the MIT License. It's a personal project, provided as-is. You're welcome to [build it](#get-it), use it, and
+> [fork it](#fork-it) to change or extend it however you like. The repository doesn't take issues or pull
+> requests, so forking is the way to change it.
 
 <p align="center">
   <img src="docs/screenshots/library.png" width="49%" alt="FlosForge ArEm Buddy in light mode: the library with thumbnails" />
@@ -77,24 +77,12 @@ FlosForge ArEm Buddy is an independent project, not affiliated with, endorsed by
 
 ### Download
 
-Ready-made apps are on the **[Releases page](https://github.com/dimitriostzr/flosforge-arem-rm-tablet-helper/releases/latest)**:
+**Ready-made downloads are no longer offered**, and thank you to everyone who used them. They weren't code-signed, so there was no reliable way for you to confirm that a download really came from this project, and as this is a personal project, I can't promise to rebuild them every time a dependency receives a security fix. Building from source is the safer route: you run exactly the code you can read here, always with the latest fixes. Sorry for the extra step, and thank you for understanding.
 
-| System | File |
-|---|---|
-| macOS, Apple silicon | `FlosForge-ArEm-Buddy-macOS-<version>-arm64.dmg` |
-| macOS, Intel | `FlosForge-ArEm-Buddy-macOS-<version>-x64.dmg` |
-| Windows (installer) | `FlosForge-ArEm-Buddy-Windows-<version>-x64-setup.exe` (or `arm64` for Windows on ARM) |
-| Windows (no install) | `FlosForge-ArEm-Buddy-Windows-<version>-x64-portable.exe` (or `arm64`) |
-| Linux, x86-64 | `FlosForge-ArEm-Buddy-Linux-<version>-x86_64.AppImage` |
-| Linux, ARM64 | `FlosForge-ArEm-Buddy-Linux-<version>-arm64.AppImage` |
+The first time you run a build you've made:
 
-The apps aren't signed with a paid Apple or Microsoft certificate, so your system warns you the first time:
-
-- **macOS:** drag the app to Applications and open it once, then go to **System Settings → Privacy & Security** and
-  click **Open Anyway**. When macOS asks whether the app may find devices on your local network, allow it: the
-  tablet's USB connection counts as one.
-- **Windows:** run the setup (or the portable `.exe`, which runs without installing). SmartScreen warns about an
-  unknown publisher: click **More info**, then **Run anyway**.
+- **macOS:** when macOS asks whether the app may find devices on your local network, allow it: the tablet's USB
+  connection counts as one.
 - **Linux:** make the AppImage executable (`chmod +x FlosForge-ArEm-Buddy-*.AppImage`) and run it. Without FUSE,
   start it with `--appimage-extract-and-run`; if it closes straight away with a message about the sandbox, add
   `--no-sandbox`.
@@ -240,15 +228,10 @@ A failed notebook (HTTP error, not a PDF, stalls > 60 s while the tablet is stil
 Windows its PDF is open in another app) is listed in the result and the rest continue. If the tablet goes away mid-run, or the save-to folder
 isn't writable, the run stops with a clear message, and PDFs already saved stay.
 
-## Reporting a bug
+## If something doesn't work
 
-Found something that doesn't work? [Open a bug report](https://github.com/dimitriostzr/flosforge-arem-rm-tablet-helper/issues/new/choose). The form asks for your tablet
-model and software version, your system and the app version, which is usually what it takes to find the cause.
-If you can, attach the tablet's log (**Settings → Save Log…**); look it over first, as it can contain notebook
-names.
-
-Can't connect at all? [Connection states](#connection-states) covers the usual causes. It's a personal project, so
-replies can take a few days, and feature requests may not happen; the code is yours to [fork](#fork-it).
+Can't connect at all? [Connection states](#connection-states) covers the usual causes. It's a personal project
+without a support channel, so the code is yours to [fork](#fork-it) and fix in your own copy.
 
 ## Your data
 
@@ -373,8 +356,7 @@ Build it, use it, build on it. If it doesn't do what you need, the fix lives in 
 2. Read [Project layout](#project-layout) to see where each part lives.
 3. Make it yours.
 
-There's no support channel. [Bug reports](#reporting-a-bug) are welcome, but the repository doesn't take pull
-requests.
+There's no support channel, and the repository doesn't take issues or pull requests.
 
 ## Credits
 
