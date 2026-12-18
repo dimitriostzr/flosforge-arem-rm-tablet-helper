@@ -15,12 +15,16 @@ const {
   isFatalDiskError,
   describeError,
 } = require('./errors');
-
-// Lives in the destination folder so the sync state moves with the PDFs.
-const MANIFEST_NAME = '.remarkable-sync.json';
-const TEMP_SUFFIX = '.rmsync.part';
-// Copies that a newer version replaced (with "Keep older versions" on), in the same folders.
-const VERSIONS_DIR = '_versions';
+const {
+  PlainStore,
+  fileSize,
+  key,
+  removeQuietly,
+  MANIFEST_NAME,
+  TEMP_SUFFIX,
+  VERSIONS_DIR,
+} = require('./store');
+const vault = require('./vault');
 
 // What each kind of download is checked against: its first bytes.
 const FORMATS = {
@@ -28,66 +32,13 @@ const FORMATS = {
   rmdoc: { open: (client, id, signal) => client.openRmdoc(id, signal), magic: 'PK\x03\x04', wrong: 'The tablet did not return a .rmdoc' },
 };
 
-async function loadManifest(destDir) {
-  try {
-    const data = JSON.parse(await fsp.readFile(path.join(destDir, MANIFEST_NAME), 'utf8'));
-    if (data?.version === 2 && typeof data.docs === 'object' && data.docs !== null) return data;
-  } catch {
-    // Missing or corrupt: start fresh. Worst case is re-downloading everything once.
-  }
-  return { version: 2, docs: {} };
-}
-
-async function saveManifest(destDir, manifest) {
-  const file = path.join(destDir, MANIFEST_NAME);
-  const tmp = `${file}.tmp`;
-  await fsp.writeFile(tmp, JSON.stringify(manifest, null, 2));
-  await fsp.rename(tmp, file);
-}
-
-async function removeQuietly(file) {
-  await fsp.rm(file, { force: true }).catch(() => {});
-}
+/** A store (see store.js) for `target`: a store already, or a folder path (unencrypted). */
+const asStore = (target) => (typeof target === 'string' ? new PlainStore(target) : target);
 
 /** Removes temp files left behind by a crash or a force-quit mid-download. */
-async function removeStaleTempFiles(destDir) {
-  const entries = await fsp.readdir(destDir, { recursive: true }).catch(() => []);
-  await Promise.all(
-    entries.filter((e) => e.endsWith(TEMP_SUFFIX)).map((e) => removeQuietly(path.join(destDir, e)))
-  );
-}
-
-async function fileSize(file) {
-  try {
-    return (await fsp.stat(file)).size;
-  } catch {
-    return -1;
-  }
-}
-
-async function hashFile(file) {
-  const hash = crypto.createHash('sha256');
-  await pipeline(fs.createReadStream(file), hash);
-  return hash.digest('hex');
-}
-
-const LOCKED_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
-
-/**
- * Renames tmp over file (an atomic overwrite). On Windows that fails while another app has the
- * file open, or Google Drive is uploading it: retry briefly, then fail just this notebook (an
- * error without a code, so the run goes on) instead of stopping the whole download.
- */
-async function replaceFile(tmp, file) {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await fsp.rename(tmp, file);
-    } catch (err) {
-      if (!LOCKED_CODES.has(err.code) || !(await fileSize(file) >= 0)) throw err;
-      if (attempt === 4) throw new Error(`${path.basename(file)} is open in another app, or locked; close it and download again`);
-      await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
-    }
-  }
+async function removeStaleTempFiles(dir) {
+  const entries = await fsp.readdir(dir, { recursive: true }).catch(() => []);
+  await Promise.all(entries.filter((e) => e.endsWith(TEMP_SUFFIX)).map((e) => removeQuietly(path.join(dir, e))));
 }
 
 async function startsWith(file, magic) {
@@ -101,14 +52,6 @@ async function startsWith(file, magic) {
 }
 
 const shortId = (id) => id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'doc';
-const key = (relPath) => relPath.toLowerCase(); // APFS is case-insensitive by default
-/** The absolute path of relPath under destDir; throws if it would end up outside destDir. */
-function absolute(destDir, relPath) {
-  const root = path.resolve(destDir);
-  const file = path.resolve(root, ...String(relPath).split('/'));
-  if (file === root || !file.startsWith(root + path.sep)) throw new Error(`Not a path inside the save-to folder: ${relPath}`);
-  return file;
-}
 const rmdocPath = (pdfPath) => pdfPath.replace(/\.pdf$/i, '.rmdoc');
 const pdfPathOf = (relPath) => relPath.replace(/\.rmdoc$/i, '.pdf');
 
@@ -123,8 +66,8 @@ function stamp(date) {
  * tablet's modified time of that version (else the file's own). `move`: rename instead of copy.
  * Returns the new relative path, or null if there was no file.
  */
-async function keepOldVersion(destDir, relPath, modified, { move = false } = {}) {
-  const from = absolute(destDir, relPath);
+async function keepOldVersion(store, relPath, modified, { move = false } = {}) {
+  const from = store.physical(relPath);
   const stat = await fsp.stat(from).catch(() => null);
   if (!stat?.isFile()) return null;
   const parsed = modified ? new Date(modified) : null;
@@ -133,23 +76,24 @@ async function keepOldVersion(destDir, relPath, modified, { move = false } = {})
   const base = relPath.slice(0, relPath.length - ext.length);
   for (let n = 1; n < 1000; n++) {
     const target = `${VERSIONS_DIR}/${base} (${when}${n > 1 ? ` ${n}` : ''})${ext}`;
-    const to = absolute(destDir, target);
+    const to = store.physical(target);
     await fsp.mkdir(path.dirname(to), { recursive: true });
     if (await fsp.stat(to).catch(() => null)) continue;
     if (move) await fsp.rename(from, to);
     else await fsp.copyFile(from, to, fs.constants.COPYFILE_EXCL);
+    store.addedVersion(target);
     return target;
   }
   throw new Error(`Too many older versions of ${relPath}`);
 }
 
 /** Removes (or, with keep, moves to _versions) an old copy, then its folder if that left it empty. */
-async function retire(destDir, relPath, { keep = false, modified = null } = {}) {
-  const file = absolute(destDir, relPath);
+async function retire(store, relPath, { keep = false, modified = null } = {}) {
+  const file = store.physical(relPath);
   // If it can't be moved into _versions, it stays where it is rather than being lost.
-  if (keep) await keepOldVersion(destDir, relPath, modified, { move: true }).catch(() => {});
+  if (keep) await keepOldVersion(store, relPath, modified, { move: true }).catch(() => {});
   else await removeQuietly(file);
-  if (path.dirname(file) !== destDir) await fsp.rmdir(path.dirname(file)).catch(() => {});
+  if (path.resolve(path.dirname(file)) !== path.resolve(store.destDir)) await fsp.rmdir(path.dirname(file)).catch(() => {});
 }
 
 /** Possible relative paths ("Folder/Sub/Name.pdf") for a notebook, best first. */
@@ -195,7 +139,7 @@ function assignFileNames(docs, manifest, taken = new Set()) {
  * that no download made: the user's own files. They're never overwritten; the notebook gets
  * another name instead.
  */
-async function foreignFiles(destDir, docs, manifest) {
+async function foreignFiles(store, docs, manifest) {
   const ours = new Set(
     Object.values(manifest.docs)
       .flatMap((entry) => [entry?.file, entry?.rmdoc?.file])
@@ -206,7 +150,7 @@ async function foreignFiles(destDir, docs, manifest) {
   for (const doc of docs) {
     for (const candidate of candidatePaths(doc).slice(0, 2)) {
       for (const file of [candidate, rmdocPath(candidate)]) {
-        if (!ours.has(key(file)) && (await fileSize(absolute(destDir, file))) >= 0) taken.add(key(candidate));
+        if (!ours.has(key(file)) && (await fileSize(store.physical(file))) >= 0) taken.add(key(candidate));
       }
     }
   }
@@ -223,9 +167,8 @@ function reservedPaths(docs, manifest) {
   );
 }
 
-/** Streams one PDF (or .rmdoc) into a temp file next to finalPath, hashing it on the way. */
-async function downloadToTemp(client, doc, finalPath, signal, format = 'pdf') {
-  const tmpPath = path.join(path.dirname(finalPath), `.${path.basename(finalPath)}${TEMP_SUFFIX}`);
+/** Streams one PDF (or .rmdoc) into the temp file tmpPath, hashing it on the way. */
+async function downloadToTemp(client, doc, tmpPath, signal, format = 'pdf') {
   const hash = crypto.createHash('sha256');
   let size = 0;
 
@@ -259,8 +202,8 @@ async function downloadToTemp(client, doc, finalPath, signal, format = 'pdf') {
  * manifest recorded for it ({ file, modified, size, sha256 }). Resolves to
  * { outcome: 'downloaded' | 'unchanged', record } with the record to store.
  */
-async function syncFile({ client, doc, destDir, relPath, prev, isClaimed, signal, skipUnchanged, keepVersions, format }) {
-  const finalPath = absolute(destDir, relPath);
+async function syncFile({ client, doc, store, relPath, prev, isClaimed, signal, skipUnchanged, keepVersions, format }) {
+  const finalPath = store.physical(relPath);
 
   // Fast path: the tablet says it hasn't changed and our copy is intact. No download at all.
   if (
@@ -268,25 +211,25 @@ async function syncFile({ client, doc, destDir, relPath, prev, isClaimed, signal
     doc.modified &&
     prev?.modified === doc.modified &&
     prev.file === relPath &&
-    (await fileSize(finalPath)) === prev.size
+    (await store.size(relPath)) === prev.size
   ) {
     return { outcome: 'unchanged', record: prev };
   }
 
   await fsp.mkdir(path.dirname(finalPath), { recursive: true });
-  const { tmpPath, size, sha256 } = await downloadToTemp(client, doc, finalPath, signal, format);
+  const { tmpPath, size, sha256 } = await downloadToTemp(client, doc, store.tempFor(finalPath), signal, format);
 
   let outcome = 'downloaded';
   try {
-    const existing = await fileSize(finalPath);
-    const identical = existing === size && (await hashFile(finalPath)) === sha256;
+    const existing = await store.size(relPath);
+    const identical = existing === size && (await store.hash(relPath)) === sha256;
     if (identical) {
       // Leave the existing file untouched so Drive doesn't re-upload it.
       outcome = 'unchanged';
       await removeQuietly(tmpPath);
     } else {
-      if (keepVersions && existing >= 0) await keepOldVersion(destDir, relPath, prev?.file === relPath ? prev.modified : null);
-      await replaceFile(tmpPath, finalPath);
+      if (keepVersions && existing >= 0) await keepOldVersion(store, relPath, prev?.file === relPath ? prev.modified : null);
+      await store.commit(tmpPath, relPath);
     }
   } catch (err) {
     await removeQuietly(tmpPath);
@@ -296,7 +239,7 @@ async function syncFile({ client, doc, destDir, relPath, prev, isClaimed, signal
   // Notebook renamed or moved on the tablet: drop the old copy (only files we created), and
   // its folder if that left it empty. With versions kept, a copy with other content is kept.
   if (prev?.file && prev.file !== relPath && !isClaimed(prev.file)) {
-    await retire(destDir, prev.file, { keep: keepVersions && prev.sha256 !== sha256, modified: prev.modified });
+    await retire(store, prev.file, { keep: keepVersions && prev.sha256 !== sha256, modified: prev.modified });
   }
   return { outcome, record: { file: relPath, modified: doc.modified, size, sha256 } };
 }
@@ -305,9 +248,9 @@ async function syncFile({ client, doc, destDir, relPath, prev, isClaimed, signal
  * Returns 'downloaded' or 'unchanged'. With `rmdoc`, the notebook's .rmdoc is saved next to its
  * PDF too; `backups` ({ count, unavailable }) tallies those across the run.
  */
-async function syncDocument({ client, doc, destDir, relPath, manifest, claimed, signal, skipUnchanged, keepVersions, rmdoc, backups }) {
+async function syncDocument({ client, doc, store, relPath, manifest, claimed, signal, skipUnchanged, keepVersions, rmdoc, backups }) {
   const entry = manifest.docs[doc.id];
-  const common = { client, doc, destDir, signal, skipUnchanged, keepVersions };
+  const common = { client, doc, store, signal, skipUnchanged, keepVersions };
   const pdf = await syncFile({
     ...common,
     format: 'pdf',
@@ -325,7 +268,7 @@ async function syncDocument({ client, doc, destDir, relPath, manifest, claimed, 
   };
   const record = () => ({ ...about, ...pdf.record, ...(backup ? { rmdoc: backup } : {}), syncedAt: new Date().toISOString() });
   manifest.docs[doc.id] = record();
-  await saveManifest(destDir, manifest);
+  await store.saveManifest(manifest);
 
   let outcome = pdf.outcome;
   const backupPath = rmdocPath(relPath);
@@ -345,20 +288,20 @@ async function syncDocument({ client, doc, destDir, relPath, manifest, claimed, 
     }
   } else if (backup?.file && backup.file !== backupPath && !backupClaimed(backup.file)) {
     // Backups are off but the notebook moved: take its earlier backup along.
-    const target = absolute(destDir, backupPath);
+    const target = store.physical(backupPath);
     if (!(await fsp.stat(target).catch(() => null))) {
-      const moved = await fsp.rename(absolute(destDir, backup.file), target).then(() => true, () => false);
+      const moved = await fsp.rename(store.physical(backup.file), target).then(() => true, () => false);
       if (moved) backup = { ...backup, file: backupPath };
     }
   }
   manifest.docs[doc.id] = record();
-  await saveManifest(destDir, manifest);
+  await store.saveManifest(manifest);
   return outcome;
 }
 
 /**
- * Saves the given notebooks ({ id, name, folders, modified }) as PDFs under destDir,
- * mirroring the tablet's folders, one at a time.
+ * Saves the given notebooks ({ id, name, folders, modified }) as PDFs under destDir (a folder
+ * path) or into `store` (see store.js), mirroring the tablet's folders, one at a time.
  *
  * Resolves with { total, downloaded, unchanged, failed: [{ id, name, error }], stopped } when
  * the run finishes, even if individual notebooks failed. `shouldStop()` is checked between
@@ -369,6 +312,7 @@ async function syncDocument({ client, doc, destDir, relPath, manifest, claimed, 
 async function exportDocuments({
   client,
   destDir,
+  store: givenStore,
   docs,
   signal,
   onProgress = () => {},
@@ -390,16 +334,20 @@ async function exportDocuments({
     if (signal?.aborted) throw abortRun(isCancelled(signal.reason) ? signal.reason : new SyncCancelledError());
   };
 
+  const store = givenStore ?? asStore(destDir);
+  let manifest;
   try {
-    await fsp.mkdir(destDir, { recursive: true });
-    await fsp.access(destDir, fs.constants.W_OK);
+    await fsp.mkdir(store.destDir, { recursive: true });
+    await fsp.access(store.destDir, fs.constants.W_OK);
+    if (store.tempDir) await fsp.mkdir(store.tempDir, { recursive: true });
+    await removeStaleTempFiles(store.destDir);
+    if (store.tempDir) await removeStaleTempFiles(store.tempDir);
+    manifest = await store.loadManifest();
   } catch (err) {
     throw abortRun(err);
   }
-  await removeStaleTempFiles(destDir);
-  const manifest = await loadManifest(destDir);
 
-  const names = assignFileNames(unique, manifest, await foreignFiles(destDir, unique, manifest));
+  const names = assignFileNames(unique, manifest, await foreignFiles(store, unique, manifest));
   const claimed = new Set([...names.values()].map(key).concat([...reservedPaths(unique, manifest)]));
 
   for (const [index, doc] of unique.entries()) {
@@ -413,7 +361,7 @@ async function exportDocuments({
       const outcome = await syncDocument({
         client,
         doc,
-        destDir,
+        store,
         relPath: names.get(doc.id),
         manifest,
         claimed,
@@ -439,24 +387,37 @@ async function exportDocuments({
 /**
  * Downloads one notebook's PDF to filePath (atomically, via a temp file next to it), for the
  * in-app reader. Rejects like any download: HttpError, network/timeout errors, disk errors.
+ * With `seal` ({ fileKey, tempDir }), it's downloaded into tempDir and saved encrypted.
  */
-async function fetchPdf({ client, id, filePath, signal }) {
+async function fetchPdf({ client, id, filePath, signal, seal }) {
   await fsp.mkdir(path.dirname(filePath), { recursive: true });
-  const { tmpPath } = await downloadToTemp(client, { id }, filePath, signal);
+  if (seal) await fsp.mkdir(seal.tempDir, { recursive: true });
+  const temp = seal ? path.join(seal.tempDir, `${crypto.randomUUID()}${TEMP_SUFFIX}`) : `${path.join(path.dirname(filePath), `.${path.basename(filePath)}`)}${TEMP_SUFFIX}`;
+  const { tmpPath } = await downloadToTemp(client, { id }, temp, signal);
+  const sealedTmp = `${filePath}${TEMP_SUFFIX}`;
   try {
-    await fsp.rename(tmpPath, filePath);
+    if (seal) {
+      await vault.sealFile(seal.fileKey, tmpPath, sealedTmp);
+      await fsp.rename(sealedTmp, filePath);
+    } else {
+      await fsp.rename(tmpPath, filePath);
+    }
   } catch (err) {
-    await removeQuietly(tmpPath);
+    await removeQuietly(sealedTmp);
     throw err;
+  } finally {
+    if (seal) await removeQuietly(tmpPath);
   }
 }
 
 /**
  * Where earlier downloads saved these notebooks ({ id, modified }), for those whose copy is
- * still current: Map of id -> file. Reads the manifest once.
+ * still current: Map of id -> file (on disk: encrypted, if the store is). Reads the manifest
+ * once. `target`: a folder path or a store.
  */
-async function savedCopies(destDir, docs) {
-  const manifest = await loadManifest(destDir);
+async function savedCopies(target, docs) {
+  const store = asStore(target);
+  const manifest = await store.loadManifest();
   const found = new Map();
   await Promise.all(
     docs.map(async (doc) => {
@@ -464,26 +425,26 @@ async function savedCopies(destDir, docs) {
       if (!entry?.file || !doc.modified || entry.modified !== doc.modified) return;
       let file;
       try {
-        file = absolute(destDir, entry.file);
+        file = store.physical(entry.file);
       } catch {
         return; // a manifest entry pointing outside the folder: not ours to open
       }
-      if ((await fileSize(file)) === entry.size) found.set(doc.id, file);
+      if ((await store.size(entry.file)) === entry.size) found.set(doc.id, file);
     })
   );
   return found;
 }
 
 /** Where an earlier download saved this notebook, if that copy is still current. */
-async function savedCopy(destDir, doc) {
-  return (await savedCopies(destDir, [doc])).get(doc.id) ?? null;
+async function savedCopy(target, doc) {
+  return (await savedCopies(target, [doc])).get(doc.id) ?? null;
 }
 
-/** The manifest entry's file, if it is still in the folder: absolute path, else null. */
-async function existingFile(destDir, entry) {
+/** The manifest entry's file, if it is still in the folder: its path on disk, else null. */
+async function existingFile(store, entry) {
   if (typeof entry?.file !== 'string') return null;
   try {
-    const file = absolute(destDir, entry.file);
+    const file = store.physical(entry.file);
     return (await fsp.stat(file)).isFile() ? file : null;
   } catch {
     return null; // gone, or pointing outside the folder
@@ -494,9 +455,10 @@ async function existingFile(destDir, entry) {
  * The copy an earlier download saved of this notebook, whatever version it is, for reading
  * without the tablet: { file, modified } or null.
  */
-async function savedFile(destDir, id) {
-  const entry = (await loadManifest(destDir)).docs[id];
-  const file = await existingFile(destDir, entry);
+async function savedFile(target, id) {
+  const store = asStore(target);
+  const entry = (await store.loadManifest()).docs[id];
+  const file = await existingFile(store, entry);
   return file ? { file, modified: entry.modified ?? null } : null;
 }
 
@@ -506,8 +468,9 @@ async function savedFile(destDir, id) {
  * from their paths. Downloads made before the manifest kept folders take them from the file's
  * path (as saved: sanitized names).
  */
-async function localLibrary(destDir) {
-  const manifest = await loadManifest(destDir);
+async function localLibrary(target) {
+  const store = asStore(target);
+  const manifest = await store.loadManifest();
   const folders = new Map(); // path key -> folder
   const folderId = (names) => {
     if (!names.length) return null;
@@ -518,7 +481,8 @@ async function localLibrary(destDir) {
   const docs = [];
   await Promise.all(
     Object.entries(manifest.docs).map(async ([id, entry]) => {
-      if (!(await existingFile(destDir, entry))) return;
+      if (entry.goneFromTablet) return; // deleted on the tablet: the PDF stays, the list leaves it out
+      if (!(await existingFile(store, entry))) return;
       const isNames = Array.isArray(entry.folders) && entry.folders.every((f) => typeof f === 'string');
       const names = isNames ? entry.folders : entry.file.split('/').slice(0, -1);
       docs.push({
@@ -536,6 +500,31 @@ async function localLibrary(destDir) {
   docs.sort((a, b) => (a.id < b.id ? -1 : 1));
   for (const doc of docs) doc.parentId = folderId(doc.folders);
   return { folders: [...folders.values()], docs };
+}
+
+/**
+ * After a complete listing of the tablet (`ids`: every note on it): marks the saved notes that
+ * are no longer there with goneFromTablet (when it was noticed), and unmarks any that came
+ * back, so localLibrary() matches the tablet. Saved PDFs are never deleted. Resolves to the
+ * number of entries changed; writes the manifest only when that's more than 0.
+ */
+async function markGoneFromTablet(target, ids) {
+  const store = asStore(target);
+  if (!(await store.hasManifest())) return 0;
+  const manifest = await store.loadManifest();
+  const onTablet = new Set(ids);
+  let changed = 0;
+  for (const [id, entry] of Object.entries(manifest.docs)) {
+    if (!onTablet.has(id) && !entry.goneFromTablet) {
+      entry.goneFromTablet = new Date().toISOString();
+      changed += 1;
+    } else if (onTablet.has(id) && entry.goneFromTablet) {
+      delete entry.goneFromTablet;
+      changed += 1;
+    }
+  }
+  if (changed) await store.saveManifest(manifest);
+  return changed;
 }
 
 /** Lists the whole tablet, then exportDocuments() everything. Same result/rejections. */
@@ -561,6 +550,7 @@ module.exports = {
   savedCopies,
   savedFile,
   localLibrary,
+  markGoneFromTablet,
   assignFileNames,
   MANIFEST_NAME,
   TEMP_SUFFIX,

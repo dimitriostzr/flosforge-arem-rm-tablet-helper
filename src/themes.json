@@ -1,10 +1,11 @@
 {
-  "$comment": "Colour themes, shared with FlosForge Radar (cross-bluetooth-detectors/themes/themes.json; Radar's \"Radar\" theme is \"Ink\" here, without the radar-only colours). Every theme has a light and a dark variant; the app picks one by the System / Light / Dark setting. Colours are #RRGGBB, with alpha as #RRGGBBAA. Contrast is checked by test/themes.test.js. Name themes after a mood or an object, not after a film, game, book or product.",
+  "$comment": "Colour themes, shared with FlosForge Radar (cross-bluetooth-detectors/themes/themes.json; Radar's \"Radar\" theme is \"Ink\" here, without the radar-only colours). Every theme has a light and a dark variant, and a group (everyday, retro, neon or soft) that the Themes page sorts it under; the app picks one by the System / Light / Dark setting. Colours are #RRGGBB, with alpha as #RRGGBBAA. Contrast is checked by test/themes.test.js. Name themes after a mood or an object, not after a film, game, book or product.",
   "version": 1,
   "themes": [
     {
       "id": "ink",
       "name": "Ink",
+      "group": "everyday",
       "description": "The default: calm teal ink on clean paper.",
       "monospace": false,
       "light": {
@@ -35,6 +36,7 @@
     {
       "id": "phosphor",
       "name": "Phosphor",
+      "group": "retro",
       "description": "Green terminal glow, straight from an old CRT.",
       "monospace": true,
       "light": {
@@ -65,6 +67,7 @@
     {
       "id": "sprawl",
       "name": "Sprawl",
+      "group": "neon",
       "description": "Electric cyan over a midnight city grid.",
       "monospace": false,
       "light": {
@@ -95,6 +98,7 @@
     {
       "id": "neon-rain",
       "name": "Neon Rain",
+      "group": "neon",
       "description": "Hot pink neon on a rainy night street.",
       "monospace": false,
       "light": {
@@ -125,6 +129,7 @@
     {
       "id": "amber",
       "name": "Amber CRT",
+      "group": "retro",
       "description": "Warm amber monochrome, like a vintage terminal.",
       "monospace": true,
       "light": {
@@ -155,6 +160,7 @@
     {
       "id": "synthwave",
       "name": "Synthwave",
+      "group": "neon",
       "description": "Magenta and violet, an endless retro sunset.",
       "monospace": false,
       "light": {
@@ -185,6 +191,7 @@
     {
       "id": "glacier",
       "name": "Glacier",
+      "group": "everyday",
       "description": "Cool blue-grey, quiet and precise.",
       "monospace": false,
       "light": {
@@ -215,6 +222,7 @@
     {
       "id": "mainframe",
       "name": "Mainframe",
+      "group": "retro",
       "description": "Green on deep blue, the big-iron operator console.",
       "monospace": true,
       "light": {
@@ -245,6 +253,7 @@
     {
       "id": "paper",
       "name": "Paper",
+      "group": "everyday",
       "description": "Warm paper and ink, for long reading sessions.",
       "monospace": false,
       "light": {
@@ -270,6 +279,626 @@
         "primary": "#F08A5D",
         "onPrimary": "#2A1205",
         "sidebar": "#201C17"
+      }
+    },
+    {
+      "id": "graphite",
+      "name": "Graphite",
+      "group": "everyday",
+      "description": "Pencil grey and nothing else, for no distractions.",
+      "monospace": false,
+      "light": {
+        "background": "#FAFAFA",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#F0F0F1",
+        "accent": "#E7E7E9",
+        "foreground": "#1A1A1C",
+        "muted": "#5E5E66",
+        "border": "#E0E0E3",
+        "primary": "#3F3F46",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#F4F4F5"
+      },
+      "dark": {
+        "background": "#141416",
+        "surface": "#1C1C1F",
+        "surfaceAlt": "#242428",
+        "accent": "#2C2C31",
+        "foreground": "#F1F1F3",
+        "muted": "#A6A6AF",
+        "border": "#2E2E33",
+        "primary": "#D4D4D8",
+        "onPrimary": "#18181B",
+        "sidebar": "#18181B"
+      }
+    },
+    {
+      "id": "high-contrast",
+      "name": "High Contrast",
+      "group": "everyday",
+      "description": "Pure black and white, for the sharpest text.",
+      "monospace": false,
+      "light": {
+        "background": "#FFFFFF",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#F2F2F2",
+        "accent": "#E6E6E6",
+        "foreground": "#000000",
+        "muted": "#333333",
+        "border": "#000000",
+        "primary": "#0040C0",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#FFFFFF"
+      },
+      "dark": {
+        "background": "#000000",
+        "surface": "#000000",
+        "surfaceAlt": "#111111",
+        "accent": "#1F1F1F",
+        "foreground": "#FFFFFF",
+        "muted": "#D6D6D6",
+        "border": "#FFFFFF",
+        "primary": "#FFD60A",
+        "onPrimary": "#000000",
+        "sidebar": "#000000"
+      }
+    },
+    {
+      "id": "typewriter",
+      "name": "Typewriter",
+      "group": "retro",
+      "description": "Ribbon ink on cream paper, one key at a time.",
+      "monospace": true,
+      "light": {
+        "background": "#FBF7EE",
+        "surface": "#FFFDF8",
+        "surfaceAlt": "#F2ECDF",
+        "accent": "#EAE2D1",
+        "foreground": "#221E1A",
+        "muted": "#625A50",
+        "border": "#E4DCCB",
+        "primary": "#3B342D",
+        "onPrimary": "#FBF7EE",
+        "sidebar": "#F6F1E5"
+      },
+      "dark": {
+        "background": "#1A1815",
+        "surface": "#22201C",
+        "surfaceAlt": "#2A2723",
+        "accent": "#34302B",
+        "foreground": "#F2EBDD",
+        "muted": "#B3AA9A",
+        "border": "#38332D",
+        "primary": "#E9DFC9",
+        "onPrimary": "#221E1A",
+        "sidebar": "#1E1C18"
+      }
+    },
+    {
+      "id": "blueprint",
+      "name": "Blueprint",
+      "group": "retro",
+      "description": "White lines on drafting blue.",
+      "monospace": true,
+      "light": {
+        "background": "#F3F7FD",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#E6EEF9",
+        "accent": "#DAE5F5",
+        "foreground": "#0D1F3C",
+        "muted": "#43577A",
+        "border": "#D3DFF1",
+        "primary": "#1D4ED8",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#EBF1FA"
+      },
+      "dark": {
+        "background": "#0B2A5B",
+        "surface": "#103368",
+        "surfaceAlt": "#153B74",
+        "accent": "#1B4584",
+        "foreground": "#F4F8FF",
+        "muted": "#B5C8E8",
+        "border": "#2A5394",
+        "primary": "#9EC5FF",
+        "onPrimary": "#0B2A5B",
+        "sidebar": "#09244F"
+      }
+    },
+    {
+      "id": "chalkboard",
+      "name": "Chalkboard",
+      "group": "retro",
+      "description": "Chalk on green slate, in a quiet classroom.",
+      "monospace": false,
+      "light": {
+        "background": "#F6F7F2",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#ECEFE6",
+        "accent": "#E2E6DA",
+        "foreground": "#1B231E",
+        "muted": "#56625A",
+        "border": "#DDE2D6",
+        "primary": "#2F6B4F",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#F0F2EB"
+      },
+      "dark": {
+        "background": "#1C2A23",
+        "surface": "#223229",
+        "surfaceAlt": "#293A30",
+        "accent": "#314439",
+        "foreground": "#F1F1E6",
+        "muted": "#B5BFB4",
+        "border": "#34463B",
+        "primary": "#F2DF7A",
+        "onPrimary": "#1C2A23",
+        "sidebar": "#18251F"
+      }
+    },
+    {
+      "id": "ember",
+      "name": "Ember",
+      "group": "neon",
+      "description": "Glowing coals, red on charcoal.",
+      "monospace": false,
+      "light": {
+        "background": "#FFF8F6",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#F8ECE8",
+        "accent": "#F2E0DA",
+        "foreground": "#26150F",
+        "muted": "#6E544C",
+        "border": "#EEDCD5",
+        "primary": "#B91C1C",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#FCF1EE"
+      },
+      "dark": {
+        "background": "#120C0A",
+        "surface": "#1B1310",
+        "surfaceAlt": "#241915",
+        "accent": "#2E1F1A",
+        "foreground": "#F7ECE8",
+        "muted": "#B9A39B",
+        "border": "#33231D",
+        "primary": "#FF5A47",
+        "onPrimary": "#240806",
+        "sidebar": "#160F0C"
+      }
+    },
+    {
+      "id": "harbour",
+      "name": "Harbour",
+      "group": "soft",
+      "description": "Navy and brass, a harbour at dusk.",
+      "monospace": false,
+      "light": {
+        "background": "#F6F7FA",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#ECEEF4",
+        "accent": "#E2E6EE",
+        "foreground": "#14203A",
+        "muted": "#525D75",
+        "border": "#DDE1EA",
+        "primary": "#86600B",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#F0F2F7"
+      },
+      "dark": {
+        "background": "#0B1626",
+        "surface": "#111E31",
+        "surfaceAlt": "#18263C",
+        "accent": "#1F2F48",
+        "foreground": "#EEF2F8",
+        "muted": "#A7B2C6",
+        "border": "#22324A",
+        "primary": "#E3B65B",
+        "onPrimary": "#1D1404",
+        "sidebar": "#0E1A2C"
+      }
+    },
+    {
+      "id": "espresso",
+      "name": "Espresso",
+      "group": "soft",
+      "description": "Coffee browns and cream, warm and slow.",
+      "monospace": false,
+      "light": {
+        "background": "#FBF8F4",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#F2ECE5",
+        "accent": "#EAE1D7",
+        "foreground": "#2A1E15",
+        "muted": "#6A5A4D",
+        "border": "#E6DCD0",
+        "primary": "#7C4A21",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#F6F1EB"
+      },
+      "dark": {
+        "background": "#1A1411",
+        "surface": "#221B17",
+        "surfaceAlt": "#2B221D",
+        "accent": "#352A24",
+        "foreground": "#F5EDE6",
+        "muted": "#BDAEA2",
+        "border": "#3A2E27",
+        "primary": "#D9A574",
+        "onPrimary": "#2A1A0C",
+        "sidebar": "#1E1714"
+      }
+    },
+    {
+      "id": "lavender",
+      "name": "Lavender",
+      "group": "soft",
+      "description": "Soft violet, gentle on the eyes at night.",
+      "monospace": false,
+      "light": {
+        "background": "#FAF9FD",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#F1EEF8",
+        "accent": "#E8E3F4",
+        "foreground": "#221C33",
+        "muted": "#605873",
+        "border": "#E3DEEF",
+        "primary": "#6B46B0",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#F5F3FB"
+      },
+      "dark": {
+        "background": "#17141F",
+        "surface": "#1F1B29",
+        "surfaceAlt": "#272233",
+        "accent": "#302A3E",
+        "foreground": "#F1EEF8",
+        "muted": "#ADA5C0",
+        "border": "#332D42",
+        "primary": "#C7B3F7",
+        "onPrimary": "#24164A",
+        "sidebar": "#1A1723"
+      }
+    },
+    {
+      "id": "sakura",
+      "name": "Sakura",
+      "group": "soft",
+      "description": "Cherry blossom pink on pale petals.",
+      "monospace": false,
+      "light": {
+        "background": "#FFF8FA",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#FAEDF1",
+        "accent": "#F4E1E8",
+        "foreground": "#2E1820",
+        "muted": "#6E5560",
+        "border": "#F0DDE4",
+        "primary": "#B03A66",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#FDF2F5"
+      },
+      "dark": {
+        "background": "#1C1317",
+        "surface": "#251A1F",
+        "surfaceAlt": "#2E2127",
+        "accent": "#382930",
+        "foreground": "#F9ECF0",
+        "muted": "#C2A9B3",
+        "border": "#3D2C34",
+        "primary": "#F5A3C0",
+        "onPrimary": "#3A0D1F",
+        "sidebar": "#20161A"
+      }
+    },
+    {
+      "id": "matcha",
+      "name": "Matcha",
+      "group": "soft",
+      "description": "Green tea and rice paper, fresh and calm.",
+      "monospace": false,
+      "light": {
+        "background": "#F9FAF4",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#EFF2E6",
+        "accent": "#E5EAD8",
+        "foreground": "#1D2414",
+        "muted": "#59634B",
+        "border": "#E1E6D4",
+        "primary": "#4A7323",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#F3F6EC"
+      },
+      "dark": {
+        "background": "#141811",
+        "surface": "#1B2017",
+        "surfaceAlt": "#22291D",
+        "accent": "#2A3224",
+        "foreground": "#EEF3E6",
+        "muted": "#AEB9A0",
+        "border": "#2F3828",
+        "primary": "#B4D98A",
+        "onPrimary": "#1B2A0C",
+        "sidebar": "#171C13"
+      }
+    },
+    {
+      "id": "sky",
+      "name": "Sky",
+      "group": "everyday",
+      "description": "Clear blue sky over white clouds.",
+      "monospace": false,
+      "light": {
+        "background": "#F7FAFD",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#EDF3FA",
+        "accent": "#E2ECF7",
+        "foreground": "#142235",
+        "muted": "#50627A",
+        "border": "#DCE6F2",
+        "primary": "#1B6EC2",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#F1F6FC"
+      },
+      "dark": {
+        "background": "#0E1622",
+        "surface": "#142030",
+        "surfaceAlt": "#1A283B",
+        "accent": "#213248",
+        "foreground": "#EEF5FD",
+        "muted": "#A3B4CA",
+        "border": "#24364D",
+        "primary": "#7CC4FF",
+        "onPrimary": "#08243F",
+        "sidebar": "#111B29"
+      }
+    },
+    {
+      "id": "honey",
+      "name": "Honey",
+      "group": "soft",
+      "description": "Golden honey on warm cream.",
+      "monospace": false,
+      "light": {
+        "background": "#FDFAF2",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#F6EFDD",
+        "accent": "#EFE5CC",
+        "foreground": "#2A2210",
+        "muted": "#6B5E40",
+        "border": "#EAE0C6",
+        "primary": "#8F5E00",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#FAF5E8"
+      },
+      "dark": {
+        "background": "#19150B",
+        "surface": "#211C10",
+        "surfaceAlt": "#2A2415",
+        "accent": "#342C1A",
+        "foreground": "#F8F0DC",
+        "muted": "#C2B48E",
+        "border": "#3A311D",
+        "primary": "#F2C14E",
+        "onPrimary": "#2A1D00",
+        "sidebar": "#1D180D"
+      }
+    },
+    {
+      "id": "mint",
+      "name": "Mint",
+      "group": "soft",
+      "description": "Cool mint leaves, fresh and clean.",
+      "monospace": false,
+      "light": {
+        "background": "#F5FBF8",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#E8F5EE",
+        "accent": "#DCEFE5",
+        "foreground": "#12261C",
+        "muted": "#4C6559",
+        "border": "#D6EBDF",
+        "primary": "#1F7A55",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#EEF8F2"
+      },
+      "dark": {
+        "background": "#0F1A16",
+        "surface": "#15231D",
+        "surfaceAlt": "#1B2C25",
+        "accent": "#22362D",
+        "foreground": "#E9F7F0",
+        "muted": "#A2BDB0",
+        "border": "#263B32",
+        "primary": "#7FE0B5",
+        "onPrimary": "#0A2B1E",
+        "sidebar": "#121F1A"
+      }
+    },
+    {
+      "id": "dusk",
+      "name": "Dusk",
+      "group": "soft",
+      "description": "Mauve and plum, the hour after sunset.",
+      "monospace": false,
+      "light": {
+        "background": "#FCF8FB",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#F4ECF2",
+        "accent": "#EDE1EA",
+        "foreground": "#2A1B27",
+        "muted": "#6A5765",
+        "border": "#E9DCE5",
+        "primary": "#8A4677",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#F8F1F6"
+      },
+      "dark": {
+        "background": "#1A141B",
+        "surface": "#221A23",
+        "surfaceAlt": "#2B212C",
+        "accent": "#352936",
+        "foreground": "#F6ECF4",
+        "muted": "#BEA9BA",
+        "border": "#3A2D3A",
+        "primary": "#E3A6D2",
+        "onPrimary": "#3A1231",
+        "sidebar": "#1E1720"
+      }
+    },
+    {
+      "id": "observatory",
+      "name": "Observatory",
+      "group": "soft",
+      "description": "Deep indigo night and pale starlight.",
+      "monospace": false,
+      "light": {
+        "background": "#F7F8FD",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#ECEEF9",
+        "accent": "#E1E4F5",
+        "foreground": "#161A33",
+        "muted": "#545A7A",
+        "border": "#DCDFF1",
+        "primary": "#3D4AB3",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#F1F2FB"
+      },
+      "dark": {
+        "background": "#0B0E24",
+        "surface": "#11152F",
+        "surfaceAlt": "#171C3A",
+        "accent": "#1E2446",
+        "foreground": "#EEF0FF",
+        "muted": "#A6ACD0",
+        "border": "#232A50",
+        "primary": "#A9B6FF",
+        "onPrimary": "#141A4A",
+        "sidebar": "#0E1229"
+      }
+    },
+    {
+      "id": "punch-card",
+      "name": "Punch Card",
+      "group": "retro",
+      "description": "Manila card stock and blue ink.",
+      "monospace": true,
+      "light": {
+        "background": "#F7F0DA",
+        "surface": "#FBF6E6",
+        "surfaceAlt": "#EFE6CA",
+        "accent": "#E7DCBC",
+        "foreground": "#1F1A0E",
+        "muted": "#5E5536",
+        "border": "#E2D6B2",
+        "primary": "#2448A6",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#F2EAD0"
+      },
+      "dark": {
+        "background": "#1A1710",
+        "surface": "#221E15",
+        "surfaceAlt": "#2A251A",
+        "accent": "#342E21",
+        "foreground": "#F4ECD4",
+        "muted": "#BDB291",
+        "border": "#3A3424",
+        "primary": "#9DB5FF",
+        "onPrimary": "#10204D",
+        "sidebar": "#1E1B13"
+      }
+    },
+    {
+      "id": "nixie",
+      "name": "Nixie",
+      "group": "retro",
+      "description": "Orange glow tubes counting in the dark.",
+      "monospace": true,
+      "light": {
+        "background": "#FFF8F3",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#F9EDE4",
+        "accent": "#F3E2D5",
+        "foreground": "#26160C",
+        "muted": "#6D5444",
+        "border": "#F0DDCF",
+        "primary": "#B34700",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#FDF2EA"
+      },
+      "dark": {
+        "background": "#0D0806",
+        "surface": "#160E0A",
+        "surfaceAlt": "#1E140F",
+        "accent": "#281A13",
+        "foreground": "#FFE7D6",
+        "muted": "#C99E84",
+        "border": "#2E1E16",
+        "primary": "#FF7A1A",
+        "onPrimary": "#2A0E00",
+        "sidebar": "#110A07"
+      }
+    },
+    {
+      "id": "highlighter",
+      "name": "Highlighter",
+      "group": "neon",
+      "description": "Fluorescent yellow, for the lines that matter.",
+      "monospace": false,
+      "light": {
+        "background": "#FFFEF2",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#FAF8DE",
+        "accent": "#F4F1CB",
+        "foreground": "#1E1D0A",
+        "muted": "#5F5D3A",
+        "border": "#EEEACB",
+        "primary": "#7A6A00",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#FCFBE8"
+      },
+      "dark": {
+        "background": "#0F0F0A",
+        "surface": "#17170F",
+        "surfaceAlt": "#1F1F14",
+        "accent": "#29291A",
+        "foreground": "#FBFAE6",
+        "muted": "#BDBB95",
+        "border": "#2F2F1F",
+        "primary": "#F5E400",
+        "onPrimary": "#1A1800",
+        "sidebar": "#13130C"
+      }
+    },
+    {
+      "id": "ultraviolet",
+      "name": "Ultraviolet",
+      "group": "neon",
+      "description": "Blacklight purple that glows.",
+      "monospace": false,
+      "light": {
+        "background": "#FBF8FF",
+        "surface": "#FFFFFF",
+        "surfaceAlt": "#F2ECFC",
+        "accent": "#E9E0FA",
+        "foreground": "#1F1430",
+        "muted": "#5F5275",
+        "border": "#E5DCF5",
+        "primary": "#7E22CE",
+        "onPrimary": "#FFFFFF",
+        "sidebar": "#F6F1FE"
+      },
+      "dark": {
+        "background": "#0E0718",
+        "surface": "#160D23",
+        "surfaceAlt": "#1E132E",
+        "accent": "#28193B",
+        "foreground": "#F5EDFF",
+        "muted": "#B7A6D1",
+        "border": "#2D1E43",
+        "primary": "#C77DFF",
+        "onPrimary": "#2A0752",
+        "sidebar": "#120A1E"
       }
     }
   ]

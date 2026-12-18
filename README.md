@@ -24,14 +24,21 @@
   <img src="docs/screenshots/search-dark.png" width="49%" alt="FlosForge ArEm Buddy in dark mode: searching notes" />
 </p>
 
-## What's new in 1.0.1
+## What's new in 1.1.0
 
-- **Offline:** with no tablet connected, the notes you've downloaded are still there to browse, search and read.
-- **Pinch to zoom** in the reader on a trackpad (or Ctrl + scroll wheel).
-- **Open Notes Folder** in the sidebar, to jump to where your PDFs are saved.
-- **Windows installer:** a setup or a portable `.exe` that runs without installing, instead of a zip.
+- **Annotate PDFs:** pen, highlighter, shapes, text boxes and comments, saved into a copy that's uploaded next to
+  the original on the tablet (or waits until you connect it).
+- **Private if you want it:** encrypt the notes folder with a password, and lock the app with a passcode or Touch ID.
+- **Keep in sync while connected:** new and changed notes download by themselves while the tablet is plugged in.
+- **29 colour themes** in light and dark, and **dark pages** for notebooks in dark mode.
+- **A new sidebar:** find a folder as you type, a folder explorer or a tree (with tree lines), comfortable or
+  compact rows, and a fold button for a thin strip of icons.
+- **Your view, your way:** thumbnail sizes, a compact list, group by folder, month or type, three ways to show
+  subfolders, and pages of 50, 100 or 200 notes.
+- **Settings** in tabs, with Appearance split into General and Themes.
+- Notes deleted on the tablet now leave the list without pressing Reload.
 
-See the [1.0.1 release notes](https://github.com/dimitriostzr/flosforge-arem-rm-tablet-helper/releases/tag/v1.0.1) for everything.
+See the [1.1.0 release notes](https://github.com/dimitriostzr/flosforge-arem-rm-tablet-helper/releases/tag/v1.1.0) for everything.
 
 ## Why
 
@@ -46,21 +53,32 @@ what I was missing:
   interface** and plug it in.
 - **No telemetry:** no analytics, tracking or phoning home. The only network traffic is to the tablet.
 - **Nothing in the background:** it checks for the tablet only while its window is open, and downloads only when you
-  ask (or, if you turn it on, once when the tablet connects). Closing the window quits it.
+  ask (or, if you turn them on, once when the tablet connects, or every few minutes while it stays connected).
+  Closing the window quits it.
+- **Private if you want it:** the notes folder can be encrypted with a password only you know, and the app can lock
+  itself behind a passcode or Touch ID.
 - **No subscriptions:** free and open source under the MIT License, with nothing to pay and no paid tier.
 
 FlosForge ArEm Buddy is an independent project, not affiliated with, endorsed by or sponsored by reMarkable AS.
 
 ## Features
 
-- **Library:** every note on the tablet as a grid or a list, with thumbnails, a folder tree, favorites (the ones you
-  starred on the tablet) and recently modified. Filter by type, favorite and date; sort by date, name or folder.
+- **Library:** every note on the tablet as a grid (small, medium or large cards), a list or a compact list, with
+  thumbnails, a folder tree, favorites (the ones you starred on the tablet) and recently modified. Filter by type,
+  favorite and date; sort by date, name or folder; group by folder, month or type. A folder's subfolders show as
+  tiles above its notes, mixed in first among them, or as a section each with all their notes.
+- **Annotate PDFs:** pen, highlighter, eraser, text boxes, lines, arrows, rectangles, ellipses and comments, with
+  undo. **Save** writes them into a new PDF and uploads it next to the original on the tablet (and, if you like,
+  keeps a copy on this computer). Saved while the tablet is unplugged, it uploads when you connect it.
 - **Offline:** with no tablet connected, the notes you've downloaded are still there to browse, search and read,
-  from the save-to folder (folders, favorites and types as the tablet had them when you downloaded).
+  from the save-to folder (folders, favorites and types as the tablet had them when you downloaded). Notes you've
+  since deleted on the tablet are left out of that list; their PDFs stay in the folder.
+- **Up to date:** the list is read from the tablet again whenever it (re)connects or wakes, and when you come back
+  to the app window, so notes deleted, added or renamed on the tablet show up without pressing **Reload**.
 - **Search:** note and folder names, and the text inside notes you've downloaded or opened (typed text, imported
   PDFs and EPUBs, and handwriting you converted on the tablet). Ignores case and accents, and shows the matching line.
-- **Reader:** pages drawn in the app's theme, with page thumbnails, zoom (or pinch on a trackpad), **Print**, **Open in PDF app** and
-  **Export as PNG**.
+- **Reader:** pages drawn in the app's theme, with page thumbnails, zoom (or pinch on a trackpad), **Print**, **Open in PDF app**,
+  **Export as PNG** and, for PDFs, **Annotate**.
 - **Download:** notes, folders, a filtered view or the whole tablet as PDFs, in the same folders as on the tablet.
   Unchanged notebooks are skipped, and identical files are left untouched so Drive doesn't upload them again.
   - **.rmdoc backups:** each notebook in reMarkable's own format too, which you can upload back, pen strokes and all.
@@ -71,7 +89,9 @@ FlosForge ArEm Buddy is an independent project, not affiliated with, endorsed by
 - **Combine into PDF:** join several notes into one PDF, in the order shown.
 - **Several tablets:** save their addresses by name and switch between them.
 - **Troubleshooting:** clear connection states with the likely fix, and the tablet's own log saved to a file.
-- **Themes:** System, Light or Dark, and nine colour themes shared with the other FlosForge apps.
+- **Themes:** System, Light or Dark, and 29 colour themes in Settings, each shown in light and dark side by side.
+- **Dark pages:** in dark mode, notebooks are shown on dark paper with light ink in the theme's colours; coloured ink keeps its colour.
+- **Mac icon in light and dark:** on macOS 26 and later the app icon follows your icon style: light, dark, tinted or clear.
 
 ## Get it
 
@@ -117,10 +137,38 @@ The apps end up in `release/`. More in [Development](#development).
 
 ## Using it
 
-- **Sidebar:** Library (All notes, Favorites, Recently modified), an expandable folder tree
-  with note counts, Settings, and the connection status with **Reload**.
-- **Main area:** a grid or list of notes under a page title, with folder tiles, breadcrumbs
-  and sorting. Search (⌘F / Ctrl F) matches note and folder names, and the text inside notes
+- **Sidebar:** Library (All notes, Favorites, Recently modified), then your folders with note
+  counts, either as a **tree** that opens in place (with optional tree lines), or as an
+  **explorer** that shows one folder's subfolders at a time: click a folder to open it and see
+  its subfolders (an arrow marks those with more inside), and the Up row goes back. Choose in
+  Settings → Appearance → General. Next to the Folders label is a spacing switch (comfortable
+  or compact rows, remembered), and above the folders a **Find a folder** box, which searches
+  every folder and subfolder as you type: in the tree each match shows under its parents, in
+  the explorer as a list with where each one is. Enter opens the first, Esc clears. A row with **Settings**, **Lock** (when the app lock is on), **About**
+  and the fold button, and a card for the tablet: its name, whether it's connected, how many
+  notes it has (or a progress bar while downloading), **Reload**, and the notes folder, which
+  opens in Finder / Explorer. The fold button (or ⌘\ / Ctrl+\) folds the sidebar into a thin
+  strip of icons, with names in tooltips; the folder tree comes back when you unfold it. The
+  app remembers which way you left it.
+- **Main area:** a grid or list of notes under two lines: the title line (breadcrumb, title,
+  note count and the buttons) and the search and filter line. A long breadcrumb folds its
+  middle into **…**, and narrower windows show Upload, Select all and the filter chips as
+  icons (their names are in the tooltips). The three layout buttons switch between **Grid**, **List** and **Compact** (one
+  tight line per note, no pictures). The **View** button next to them (the sliders) sets:
+  - **Thumbnail size:** Small, Medium or Large cards in the grid.
+  - **Group by:** None, **Folder**, **Month** (when a note was last changed; newest first,
+    unless sorted oldest first) or **Type**, with a heading over each group.
+  - **Subfolders**, in a folder and in All notes: **Tiles above** (a strip of folder tiles over
+    the notes), **Mixed in** (the subfolders first, as cards or rows among the notes, then the
+    notes directly in the folder) or **Sections** (every note below the folder, in a section per
+    subfolder; click a section's name to open it).
+  - **Per page:** All in one long page, or 50, 100 or 200 notes at a time with **Previous** and
+    **Next** below them. A different view, search, filter or sort starts at page 1; Select all
+    still takes every page.
+
+  These last until the app quits; **Make Default** keeps them, and **Settings → Appearance →
+  General** has the defaults, plus where the library opens: All notes, Favorites, Recently
+  modified, or the last place you had open. Search (⌘F / Ctrl F) matches note and folder names, and the text inside notes
   that have a PDF on this computer (downloaded or opened), ignoring case and accents. A note
   found by its text shows the matching line. Handwriting has no text unless it was converted on
   the tablet; typed text, imported PDFs and EPUBs do.
@@ -136,6 +184,27 @@ The apps end up in `release/`. More in [Development](#development).
   one to jump there; ← / → go to the previous / next page. **Export as PNG** (the picture
   button) saves every page as `Note - page 01.png` into a folder you pick. Clicking anything
   in the sidebar, or Esc, closes the reader.
+- **Annotating** (PDFs, the **Annotate** button in the reader): a toolbar with **Pen**,
+  **Highlighter**, **Eraser** (removes each mark it touches), **Text box**, **Line**, **Arrow**,
+  **Rectangle**, **Ellipse** and **Comment**, each with its own colours and sizes, and undo /
+  redo (⌘Z / ⇧⌘Z). Shift keeps lines at 45° and makes squares and circles; the letters
+  V P H E T L A R O C pick the tools, Esc goes back to scrolling. While annotating, pages are
+  shown white, as the PDF will be.
+  - **Save…** writes the annotations into a copy of the PDF: ink, highlights, shapes and text
+    become part of the pages, so the tablet and every PDF app show them. Comments become
+    PDF comments (sticky notes), which PDF apps show and open; the tablet may not show them.
+    Text uses Helvetica where it has the characters, so it stays searchable; other scripts
+    (Greek, Cyrillic, CJK, emoji) go in as a sharp picture of the text.
+  - The copy is uploaded into the original's folder, named `Name (annotated)` unless you
+    change it, and/or saved on this computer where you choose. **The original stays on the
+    tablet**: the USB web interface can add documents but not replace or delete them, so
+    delete the original on the tablet if you don't need it.
+  - **Not connected, or busy?** The upload waits and goes up by itself as soon as the tablet
+    is connected and free; the toolbar says so. It's kept until then only while the app is
+    open (quitting asks first), so tick "Also keep a copy" if you might quit before.
+  - **Saved only on this computer, or the upload failed?** The upload button (the arrow) in
+    the toolbar sends that same copy to the tablet.
+  - Leaving with unsaved annotations asks first. Printing and PNG export use the original.
 - **Uploading:** **Upload** in the header, or drag files onto the window, puts PDFs, EPUBs
   and `.rmdoc` files on the tablet, in the folder you're viewing (or the top level). Drop them
   on a folder tile, a folder in the sidebar, or **All notes** (the top level) to put them
@@ -160,12 +229,16 @@ The apps end up in `release/`. More in [Development](#development).
 - **Stop** finishes the notebook that's downloading, then stops. Interrupting the tablet
   mid-export can leave it unresponsive for minutes. That's also why closing the window
   during a download asks first.
-- **Settings** (⌘, / Ctrl ,):
+- **Settings** (⌘, / Ctrl ,): four tabs, **Tablet** (address, saved tablets), **Downloads**,
+  **Privacy** (encryption, app lock) and **Appearance**, using the whole window; it opens on the
+  tab you used last. Appearance has two pages: **General** (the sidebar's folders as a tree or
+  an explorer, tree lines, folder spacing, and the notes list's defaults, see above) and
+  **Themes** (light or dark, pages in dark mode, and the colour themes).
   - **Tablet address** (default `http://10.11.99.1`, with Test and Reset to default).
     **Saved tablets** keeps addresses under a name (up to 20); **Use** switches to one, and
     the sidebar shows its name. **Save Log…** saves the tablet's own log (`/log.txt`) with
     the app version and address on top, for troubleshooting.
-  - **Downloads:** the save-to folder and four switches:
+  - **Downloads:** the save-to folder and five switches:
     - **Skip notebooks that haven't changed** (on by default).
     - **Also save .rmdoc backups** (off): each notebook in reMarkable's own format too, next
       to its PDF (`Work/Sketches.rmdoc`), re-fetched only when the notebook changes. On
@@ -176,14 +249,54 @@ The apps end up in `release/`. More in [Development](#development).
       Content that didn't change is never versioned.
     - **Download everything when the tablet connects** (off): once per connection, when the
       tablet is plugged in or the app starts with it connected, while the window is open.
-  - **Deleting notes** shows two switches (deleting one note, deleting several), off and
-    greyed out, with a note that the USB web interface can't delete: it has no request for it,
-    so the app can't remove anything from the tablet.
-- **Appearance** (in Settings): System / Light / Dark, and nine colour themes, each in light
-  and dark: Ink (default), Phosphor, Sprawl, Neon Rain, Amber CRT, Synthwave, Glacier,
-  Mainframe and Paper. They're shared with FlosForge Radar (`src/themes.json`), and
-  `npm test` checks every palette for WCAG contrast. Themes are named after a mood or an
-  object, never after a film, game, book or product.
+    - **Keep in sync while connected** (off): while the tablet stays plugged in and the window
+      is open, the app checks the tablet every 1 to 60 minutes (5 by default, plus once a few
+      seconds after it connects) and downloads only notes that are new or changed since the
+      last download. It runs quietly: nothing shows unless something was downloaded or
+      failed, and it steps aside the moment you open, download or upload something.
+      Each export is rendered on the tablet, so unchanged notes are never re-exported.
+  - **Encryption** (off): encrypts every file in the save-to folder with AES-256-GCM, using a
+    key derived from a password you choose (at least 8 characters, scrypt). When you turn it
+    on you choose whether file names are hidden too (the folder then holds only files like
+    `3f9a…c1.arem`) or kept readable (`Work/Sketches.pdf.arem`). The app's own caches
+    (reader copies, thumbnails, search text) are encrypted with the same key.
+    - **There is no recovery.** Nothing stores the password; if you forget it, the notes in
+      that folder can't be opened by anyone, including you. The tablet still has its copies.
+    - At start the app asks for the password before showing your notes, unless you tick
+      **Remember on this computer**, which keeps the key in the system keychain (macOS
+      Keychain, Windows DPAPI, the Linux secret service).
+    - **Change Password…** re-wraps the key, so nothing has to be re-encrypted. **Turn Off…**
+      asks for the password and decrypts the folder back to ordinary PDFs. Encrypting and
+      decrypting can be interrupted (even by quitting) and pick up where they stopped.
+    - **Open in Default App** and combining PDFs write a decrypted copy to a temporary
+      folder (deleted when the app quits) or to a place you choose.
+    - Choosing a new, empty save-to folder carries encryption over to it.
+  - **App lock** (off): a passcode of at least 4 characters, separate from the encryption
+    password, plus **Touch ID** on Macs that have it. The app locks when it starts, after
+    1 to 60 minutes of no keyboard or mouse use (or never), when the computer sleeps or the
+    screen locks (on by default), and with **Lock Now** or ⌘L / Ctrl L. While locked the window
+    shows only the lock screen, and the app refuses every request for notes. After 5 wrong
+    tries it makes you wait, from 30 seconds up to 15 minutes. **Forgot passcode?** accepts
+    the encryption password instead, if the folder is encrypted; otherwise delete the
+    `lock` entry in `config.json` in the app's data folder. Windows Hello isn't available to
+    Electron apps, so Windows and Linux use the passcode. The lock is a privacy screen for
+    the window; for notes at rest, use encryption.
+- **Appearance → Themes:** the mode (System / Light / Dark), pages in dark mode, and 29 colour themes,
+  each drawn as a miniature of the app in light and in dark, side by side, under four headings:
+  - **Everyday:** Ink (default), Paper, Glacier, Graphite, High Contrast, Sky
+  - **Soft:** Harbour, Espresso, Lavender, Sakura, Matcha, Honey, Mint, Dusk, Observatory
+  - **Retro:** Phosphor, Amber CRT, Mainframe, Typewriter, Blueprint, Chalkboard, Punch Card, Nixie
+  - **Neon:** Sprawl, Neon Rain, Synthwave, Ember, Highlighter, Ultraviolet
+
+  Click a theme, or move through them with the arrow keys. **Pages in dark mode** decides which
+  notes are drawn on dark paper while the app is dark: **Notebooks** (default; PDFs and EPUBs
+  may hold photos, so they stay white), **All notes**, or **Off**. Dark pages use the theme's
+  background for the paper and its text colour for the ink, and turn the hue so red ink stays
+  red. The reader's moon button flips it for the note that's open. Only the screen changes:
+  printing, PNG export and the PDF files keep their colours. The original nine themes are
+  shared with FlosForge Radar (`src/themes.json`). `npm test` checks every palette for WCAG
+  contrast: body text at 7:1 on the page, cards, panels and the sidebar.
+  Themes are named after a mood or an object, never after a film, game, book or product.
 
 The USB web interface doesn't provide tags or page counts. Cards show the tablet's own
 thumbnail where the firmware has `/thumbnail/{ID}`, until a PDF of the note is on this computer;
@@ -249,7 +362,9 @@ without a support channel, so the code is yours to [fork](#fork-it) and fix in y
 
 - **Your notes:** PDFs (and `.rmdoc` backups, and `_versions/`) go to the save-to folder, mirroring the tablet's
   folders. It's set by the first download and can be changed in Settings. `.remarkable-sync.json` there records what was downloaded, so a later download
-  only fetches what changed.
+  only fetches what changed. With encryption on, every file there ends in `.arem` (the record becomes
+  `.remarkable-sync.arem`), and `.arem-vault.json` holds the password check and the wrapped key, but never the
+  password or the key itself.
 - **The app's own files:** settings, the reader's PDF cache, thumbnails and the search text live in the app's data
   folder: `~/Library/Application Support/FlosForge ArEm Buddy` on macOS, `%APPDATA%\FlosForge ArEm Buddy` on
   Windows and `~/.config/FlosForge ArEm Buddy` on Linux. Deleting that folder resets the app; your downloaded notes
@@ -263,7 +378,9 @@ without a support channel, so the code is yours to [fork](#fork-it) and fix in y
 | --- | --- |
 | ![Library with thumbnails and page counts](docs/screenshots/library.png) | ![Reader with the page strip](docs/screenshots/reader.png) |
 | ![A folder in list view, two notes selected](docs/screenshots/folder-list.png) | ![Search, in the dark Sprawl theme](docs/screenshots/search-dark.png) |
-| ![Favorites in the Phosphor theme](docs/screenshots/favorites-phosphor.png) | ![Settings: appearance and themes](docs/screenshots/settings-themes.png) |
+| ![Annotating a PDF: highlights, shapes and a pen stroke](docs/screenshots/annotate.png) | ![Find a folder, in the tree with tree lines](docs/screenshots/folder-search.png) |
+| ![The folder explorer: Up, the open folder and its subfolders](docs/screenshots/explorer.png) | ![Settings: Appearance → General](docs/screenshots/settings-general.png) |
+| ![Favorites in the Phosphor theme](docs/screenshots/favorites-phosphor.png) | ![Settings: Appearance → Themes](docs/screenshots/settings-themes.png) |
 | ![The welcome dialog on first launch](docs/screenshots/welcome.png) | ![About](docs/screenshots/about.png) |
 
 The notes in these screenshots are made up. `npm run screenshots` retakes them: it runs the
@@ -307,9 +424,11 @@ that built it. Copied to another Mac, it's blocked by Gatekeeper until the user 
 `CSC_LINK`/`CSC_NAME` (and Apple notarization credentials) before `npm run dist`.
 
 The app icon follows the FlosForge brand style (dark plate, teal outline, glowing accent, edge
-to edge). It's drawn in `scripts/make-icons.mjs`; `npm run icons` (ImageMagick 7 with
-librsvg) writes `resources/icon.svg`, `icon.png`, `icon.ico`, `icon.icns` and the Icon
-Composer icon `resources/icon.icon`. macOS 26 and later show `.icns`-only apps shrunk onto a
+to edge). It's drawn in `scripts/make-icons.mjs`; `npm run icons` rasterizes it with Electron
+(nothing else to install) and writes `resources/icon.svg`, `icon.png`, `icon.ico`, `icon.icns`
+and the Icon Composer icon `resources/icon.icon`. That one has a light and a dark appearance: a
+light paper plate with deeper teal ink, and the brand's dark plate. macOS 26+ picks one by the
+icon style in System Settings → Appearance, and makes the tinted and clear styles from them. macOS 26 and later show `.icns`-only apps shrunk onto a
 grey tile, so on a Mac with **Xcode 26 or later** `npm run dist` builds with `icon.icon`
 instead (it says which it used); without Xcode you get the classic icon.
 
@@ -342,6 +461,7 @@ src/sanitize.js      File-name sanitizing
 src/config.js        Settings (save-to folder, tablet address, saved tablets, switches) in userData/config.json
 src/textindex.js     Text inside notes, for search (userData/text, per note version)
 src/combine.js       Combine into PDF (pdf-lib)
+src/annotate.js      Writes the reader's annotations into a PDF (pdf-lib)
 src/errors.js        Error classification + user-facing messages
 renderer/            The window (app.html/js/css), reader (pdf-view.mjs), tokens (style.css), preload
 resources/           App icon (icon.svg is the source; see npm run icons)
@@ -385,7 +505,7 @@ The full list, with every license text, is in **[THIRD_PARTY_NOTICES.md](THIRD_P
 under **About → Full license texts**. Every copy of the app also carries Electron's, Chromium's and Node.js's
 licenses (`LICENSES.chromium.html`, **About → Chromium licenses**).
 
-To build it: [electron-builder](https://www.electron.build) (MIT), and for `npm run icons`, ImageMagick and librsvg.
+To build it: [electron-builder](https://www.electron.build) (MIT), and for the Mac icon, Xcode's actool.
 None of these are included in the app.
 
 ## Legal & disclaimers

@@ -219,6 +219,7 @@ button:disabled {
 
 input[type='text'],
 input[type='search'],
+input[type='password'],
 select {
   font: inherit;
   color: var(--text);
@@ -231,6 +232,7 @@ select {
 
 input[type='text']:focus,
 input[type='search']:focus,
+input[type='password']:focus,
 select:focus {
   outline: 2px solid var(--ring);
   outline-offset: -1px;

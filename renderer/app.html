@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob:" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob: arem-cache:" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>FlosForge ArEm Buddy</title>
     <link rel="stylesheet" href="style.css" />
@@ -13,47 +13,77 @@
       <div class="brand drag" title="FlosForge ArEm Buddy: free and open source, by FlosForge.eu. Not affiliated with reMarkable AS.">
         <img class="logo" src="../resources/icon.svg" alt="" />
         <div class="brand-text">
-          <div class="brand-name">FlosForge ArEm Buddy</div>
-          <div class="brand-sub">Notes from your tablet</div>
+          <div class="brand-name">ArEm Buddy</div>
+          <div class="brand-sub">by FlosForge</div>
         </div>
       </div>
 
       <nav class="sidebar-nav" aria-label="Library">
         <ul class="nav" id="nav-library"></ul>
-        <h3 id="folders-title">Folders</h3>
+        <div class="tree-head" id="folders-head">
+          <h3 id="folders-title">Folders</h3>
+          <!-- How tightly the folder tree is spaced; remembered. -->
+          <div class="tree-density" id="tree-density" role="radiogroup" aria-label="Folder tree spacing">
+            <button type="button" role="radio" data-density="comfortable" title="Comfortable folder rows" aria-label="Comfortable folder rows">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14" /></svg>
+            </button>
+            <button type="button" role="radio" data-density="compact" title="Compact folder rows" aria-label="Compact folder rows">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 9.67h14M5 14.33h14M5 19h14" /></svg>
+            </button>
+          </div>
+        </div>
+        <div class="folder-filter" id="folder-filter-box" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
+          <input type="search" id="folder-filter" placeholder="Find a folder" aria-label="Find a folder, in all folders and subfolders" title="Find a folder, in all folders and subfolders. Enter opens the first one, Esc clears." spellcheck="false" autocomplete="off" />
+        </div>
         <ul class="nav tree" id="nav-folders" role="tree"></ul>
       </nav>
 
       <div class="sidebar-foot">
-        <ul class="nav">
-          <li>
-            <button type="button" class="nav-item" id="nav-settings">
-              <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg></span>
-              <span class="nav-label">Settings</span>
-            </button>
-          </li>
-          <li>
-            <button type="button" class="nav-item" id="nav-about">
-              <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5M12 7.6v.4" /></svg></span>
-              <span class="nav-label">About</span>
-            </button>
-          </li>
-        </ul>
-        <div class="status-block">
-          <span class="status-dot" id="status-dot"></span>
-          <div class="status-text">
-            <strong id="status-label">Checking…</strong>
-            <span class="muted" id="status-detail"></span>
-          </div>
+        <!-- Settings, Lock, About, and the button that folds the sidebar into a strip of icons. -->
+        <div class="foot-actions" role="toolbar" aria-label="App">
+          <button type="button" class="foot-button" id="nav-settings">
+            <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg></span>
+            <span class="foot-label">Settings</span>
+          </button>
+          <button type="button" class="foot-icon" id="nav-lock" aria-label="Lock" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" /></svg>
+          </button>
+          <button type="button" class="foot-icon" id="nav-about" aria-label="About" title="About">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5M12 7.6v.4" /></svg>
+          </button>
+          <button type="button" class="foot-icon" id="sidebar-toggle" aria-expanded="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><path d="M9.5 4.5v15" /><path class="toggle-chevron" d="m15.5 10-2 2 2 2" /></svg>
+          </button>
         </div>
-        <button type="button" class="wide" id="open-folder">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2h9A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" /></svg>
-          Open Notes Folder
-        </button>
-        <button type="button" class="wide" id="refresh">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4" /></svg>
-          Reload
-        </button>
+        <!-- The tablet: name, connection, notes; Reload; and the folder the notes are saved in. -->
+        <section class="device-card" id="device-card" aria-label="Tablet">
+          <div class="device-row">
+            <span class="device-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="5.5" y="3" width="13" height="18" rx="2" /><path d="M8.5 7.5h7M8.5 11h7M8.5 14.5h4" /></svg>
+              <span class="status-dot" id="status-dot"></span>
+            </span>
+            <div class="device-text">
+              <strong id="device-name">reMarkable</strong>
+              <span class="device-status" id="status-label" aria-live="polite">Checking…</span>
+            </div>
+            <button type="button" class="icon device-reload" id="refresh" aria-label="Reload">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4" /></svg>
+            </button>
+          </div>
+          <div class="device-detail">
+            <span class="muted" id="status-detail"></span>
+            <div class="device-progress" id="device-progress" hidden><span id="device-progress-bar"></span></div>
+          </div>
+          <button type="button" class="device-folder" id="open-folder">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2h9A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" /></svg>
+            <span class="device-folder-text">
+              <span>Notes folder</span>
+              <strong id="folder-name"></strong>
+            </span>
+            <svg class="device-folder-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4" /></svg>
+          </button>
+        </section>
       </div>
     </aside>
 
@@ -106,12 +136,62 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></svg>
               </button>
               <button type="button" id="layout-list" title="List" aria-label="List">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /></svg>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="4" height="4" rx="1" /><rect x="4" y="15" width="4" height="4" rx="1" /><path d="M11 7h9M11 17h9" /></svg>
               </button>
+              <button type="button" id="layout-compact" title="Compact list" aria-label="Compact list">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 9.5h16M4 14h16M4 18.5h16" /></svg>
+              </button>
+            </div>
+            <button type="button" class="icon-button" id="view-options" popovertarget="view-menu" title="View options: size, grouping, subfolders" aria-label="View options">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m4 0h3M4 17h3m4 0h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></svg>
+            </button>
+            <div class="view-menu" id="view-menu" popover>
+              <div class="view-menu-row">
+                <strong>Thumbnail size</strong>
+                <div class="segmented text" role="radiogroup" aria-label="Thumbnail size" data-view-option="thumbSize">
+                  <button type="button" role="radio" data-value="s">Small</button>
+                  <button type="button" role="radio" data-value="m">Medium</button>
+                  <button type="button" role="radio" data-value="l">Large</button>
+                </div>
+                <span class="muted" id="view-size-note"></span>
+              </div>
+              <div class="view-menu-row">
+                <strong>Group by</strong>
+                <div class="segmented text" role="radiogroup" aria-label="Group by" data-view-option="groupBy">
+                  <button type="button" role="radio" data-value="none">None</button>
+                  <button type="button" role="radio" data-value="folder">Folder</button>
+                  <button type="button" role="radio" data-value="month">Month</button>
+                  <button type="button" role="radio" data-value="type">Type</button>
+                </div>
+                <span class="muted" id="view-group-note"></span>
+              </div>
+              <div class="view-menu-row">
+                <strong>Subfolders</strong>
+                <div class="segmented text" role="radiogroup" aria-label="Subfolders" data-view-option="subfolders">
+                  <button type="button" role="radio" data-value="tiles" title="Folder tiles above the notes">Tiles above</button>
+                  <button type="button" role="radio" data-value="mixed" title="Folders first, then the notes directly in this folder">Mixed in</button>
+                  <button type="button" role="radio" data-value="sections" title="Every note below this folder, in a section per subfolder">Sections</button>
+                </div>
+                <span class="muted" id="view-subfolders-note"></span>
+              </div>
+              <div class="view-menu-row">
+                <strong>Per page</strong>
+                <div class="segmented text" role="radiogroup" aria-label="Notes per page" data-view-option="pageSize">
+                  <button type="button" role="radio" data-value="all">All</button>
+                  <button type="button" role="radio" data-value="50">50</button>
+                  <button type="button" role="radio" data-value="100">100</button>
+                  <button type="button" role="radio" data-value="200">200</button>
+                </div>
+              </div>
+              <div class="view-menu-foot">
+                <button type="button" class="link" id="view-open-settings">Settings…</button>
+                <span class="spacer"></span>
+                <button type="button" id="view-make-default">Make Default</button>
+              </div>
             </div>
             <button type="button" id="upload" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 20h14" /></svg>
-              Upload
+              <span class="button-label">Upload</span>
             </button>
             <button type="button" class="primary" id="download-view" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" /></svg>
@@ -127,8 +207,8 @@
             <input type="search" id="search" placeholder="Search" aria-label="Search note names, folders and text in downloaded notes" spellcheck="false" />
           </div>
           <div class="chips" id="type-chips" role="group" aria-label="Type"></div>
-          <button type="button" class="chip" id="filter-favorites" aria-pressed="false">
-            <span class="star" aria-hidden="true">★</span> Favorites <span class="count" id="favorites-count"></span>
+          <button type="button" class="chip" id="filter-favorites" aria-pressed="false" title="Favorites">
+            <span class="star" aria-hidden="true">★</span> <span class="chip-label">Favorites</span> <span class="count" id="favorites-count"></span>
           </button>
           <button type="button" class="chip" id="filter-scope" aria-pressed="false" hidden></button>
           <button type="button" class="chip clear-chip" id="filter-clear" title="Clear search and filters" hidden>
@@ -182,6 +262,12 @@
               <tbody id="rows"></tbody>
             </table>
           </div>
+          <!-- With Notes per page set: Previous and Next. -->
+          <nav class="pager" id="pager" aria-label="Pages of notes" hidden>
+            <button type="button" id="pager-prev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6" /></svg>Previous</button>
+            <span class="muted" id="pager-text" aria-live="polite"></span>
+            <button type="button" id="pager-next">Next<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6" /></svg></button>
+          </nav>
           <div class="empty" id="empty" hidden>
             <div class="empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg></div>
             <p id="empty-text"></p>
@@ -240,11 +326,17 @@
         <header class="page-head drag">
           <div class="page-titles">
             <h1>Settings</h1>
-            <p class="muted">The tablet connection and where downloads go.</p>
+            <p class="muted">The tablet connection, downloads, privacy, and how the app looks.</p>
           </div>
         </header>
-        <div class="settings-body">
-          <section class="card-panel settings-card">
+        <div class="settings-tabs" id="settings-tabs" role="tablist" aria-label="Settings">
+          <button type="button" role="tab" id="settings-tab-tablet" data-tab="tablet">Tablet</button>
+          <button type="button" role="tab" id="settings-tab-downloads" data-tab="downloads">Downloads</button>
+          <button type="button" role="tab" id="settings-tab-privacy" data-tab="privacy">Privacy</button>
+          <button type="button" role="tab" id="settings-tab-appearance" data-tab="appearance">Appearance</button>
+        </div>
+        <div class="settings-body wide" id="settings-body" role="tabpanel">
+          <section class="card-panel settings-card" data-tab="tablet">
             <div class="card-head">
               <div>
                 <h2>Tablet address</h2>
@@ -284,7 +376,7 @@
             <p class="form-status" id="log-status" aria-live="polite"></p>
           </section>
 
-          <section class="card-panel settings-card">
+          <section class="card-panel settings-card" data-tab="downloads">
             <div class="card-head">
               <div>
                 <h2>Downloads</h2>
@@ -326,42 +418,237 @@
               </span>
               <input type="checkbox" class="switch" id="auto-download" />
             </label>
+            <label class="toggle-row">
+              <span>
+                <strong>Keep in sync while connected</strong>
+                <span class="muted">Every few minutes, reloads the list of notes and downloads the ones that are new or changed since their last download. Only while the tablet is connected and this window is open. It steps aside when you open, download or upload something.</span>
+              </span>
+              <input type="checkbox" class="switch" id="auto-sync" />
+            </label>
+            <div class="setting-row" id="auto-sync-options">
+              <span>
+                <strong>Check every</strong>
+                <span class="muted" id="auto-sync-last"></span>
+              </span>
+              <label class="select compact">
+                <span class="sr-only">Check every</span>
+                <select id="auto-sync-minutes"></select>
+              </label>
+            </div>
             <p class="muted" id="busy-note"></p>
           </section>
 
-          <!-- Placeholders: the USB web interface has no delete request (see README). -->
-          <section class="card-panel settings-card">
+          <section class="card-panel settings-card" data-tab="privacy">
             <div class="card-head">
               <div>
-                <h2>Deleting notes</h2>
-                <p class="muted">A note would be downloaded into <code>_deleted</code> in the save-to folder before it's removed from the tablet.</p>
+                <h2>Encryption</h2>
+                <p class="muted">Encrypt the notes saved in the save-to folder, so they can only be read in this app, with your password.</p>
               </div>
+              <span class="status-pill"><span class="status-dot" id="vault-dot"></span><span id="vault-status-text"></span></span>
             </div>
-            <p class="setting-notice" id="delete-unavailable">
+            <p class="setting-notice">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5.5M12 16.5v.01" /></svg>
-              <span>Not available yet: the reMarkable USB web interface can list, download and upload notes, but it can't delete them.</span>
+              <span>There's no way to recover a forgotten password. Keep it somewhere safe, such as a password manager. Without it, the encrypted notes can't be read, by anyone.</span>
             </p>
-            <label class="toggle-row disabled">
+            <p class="muted" id="vault-detail"></p>
+            <div class="row" id="vault-actions-off">
+              <button type="button" class="primary" id="vault-enable">Encrypt Notes Folder…</button>
+            </div>
+            <div class="row" id="vault-actions-on">
+              <button type="button" id="vault-change">Change Password…</button>
+              <button type="button" id="vault-retry" hidden>Try Again</button>
+              <span class="spacer"></span>
+              <button type="button" class="link" id="vault-disable">Turn Off Encryption…</button>
+            </div>
+            <label class="toggle-row" id="vault-remember-row">
               <span>
-                <strong>Allow deleting notes</strong>
-                <span class="muted">Delete one note at a time.</span>
+                <strong>Remember the password on this computer</strong>
+                <span class="muted">Kept in the system keychain, so the folder opens without asking. Anyone who can use this computer account can then read the notes in the app: turn on the app lock too.</span>
               </span>
-              <input type="checkbox" class="switch" id="allow-delete" disabled aria-describedby="delete-unavailable" />
+              <input type="checkbox" class="switch" id="vault-remember" />
             </label>
-            <label class="toggle-row disabled">
-              <span>
-                <strong>Allow deleting several notes at once</strong>
-                <span class="muted">Delete every selected note.</span>
-              </span>
-              <input type="checkbox" class="switch" id="allow-bulk-delete" disabled aria-describedby="delete-unavailable" />
-            </label>
+            <p class="form-status" id="vault-form-status" aria-live="polite"></p>
           </section>
 
-          <section class="card-panel settings-card">
+          <section class="card-panel settings-card" data-tab="privacy">
             <div class="card-head">
               <div>
-                <h2>Appearance</h2>
-                <p class="muted">Light or dark, and a colour theme. Every theme comes in both.</p>
+                <h2>App lock</h2>
+                <p class="muted">Ask for a passcode before showing anything: when the app starts, after it's been left idle, and when you lock it (<span class="mod-key">⌘</span>L).</p>
+              </div>
+            </div>
+            <label class="toggle-row">
+              <span>
+                <strong>Lock with a passcode</strong>
+                <span class="muted">It guards this window, not the files: encrypt the notes folder to protect those.</span>
+              </span>
+              <input type="checkbox" class="switch" id="lock-enabled" />
+            </label>
+            <div class="lock-options" id="lock-options">
+              <label class="toggle-row" id="lock-touchid-row">
+                <span>
+                  <strong>Unlock with Touch ID</strong>
+                  <span class="muted">The passcode always works too.</span>
+                </span>
+                <input type="checkbox" class="switch" id="lock-touchid" />
+              </label>
+              <div class="setting-row">
+                <span>
+                  <strong>Lock automatically</strong>
+                  <span class="muted">After this computer has been idle this long.</span>
+                </span>
+                <label class="select compact">
+                  <span class="sr-only">Lock automatically</span>
+                  <select id="lock-idle">
+                    <option value="0">Never</option>
+                    <option value="1">After 1 minute</option>
+                    <option value="5">After 5 minutes</option>
+                    <option value="15">After 15 minutes</option>
+                    <option value="30">After 30 minutes</option>
+                    <option value="60">After 1 hour</option>
+                  </select>
+                </label>
+              </div>
+              <label class="toggle-row">
+                <span>
+                  <strong>Lock when the computer sleeps or its screen locks</strong>
+                </span>
+                <input type="checkbox" class="switch" id="lock-sleep" />
+              </label>
+              <div class="row">
+                <button type="button" id="lock-change">Change Passcode…</button>
+                <span class="spacer"></span>
+                <button type="button" id="lock-now">Lock Now</button>
+              </div>
+            </div>
+            <p class="form-status" id="lock-form-status" aria-live="polite"></p>
+          </section>
+
+          <!-- Appearance has two pages: General (sidebar and notes list) and Themes. -->
+          <div class="settings-subtabs" id="settings-subtabs" role="tablist" aria-label="Appearance" data-tab="appearance">
+            <button type="button" role="tab" id="settings-subtab-general" data-subtab="general">General</button>
+            <button type="button" role="tab" id="settings-subtab-themes" data-subtab="themes">Themes</button>
+          </div>
+
+          <section class="card-panel settings-card" data-tab="appearance" data-subtab="general" id="sidebar-settings">
+            <div class="card-head">
+              <div>
+                <h2>Sidebar</h2>
+                <p class="muted">How the folders show in the sidebar. Find a folder works in both.</p>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span>
+                <strong>Folders</strong>
+                <span class="muted">A tree that opens in place, or an explorer: one folder's subfolders at a time, with Up to go back.</span>
+              </span>
+              <div class="segmented text" role="radiogroup" aria-label="Folders in the sidebar" data-sidebar-setting="folderNav">
+                <button type="button" role="radio" data-value="tree">Tree</button>
+                <button type="button" role="radio" data-value="explorer">Explorer</button>
+              </div>
+            </div>
+            <label class="toggle-row" id="tree-lines-row">
+              <span>
+                <strong>Tree lines</strong>
+                <span class="muted" id="tree-lines-note">A line down from each open folder to its last subfolder, to follow the levels.</span>
+              </span>
+              <input type="checkbox" class="switch" id="tree-lines" />
+            </label>
+            <div class="setting-row">
+              <span>
+                <strong>Folder spacing</strong>
+                <span class="muted">Comfortable or compact rows. Also the switch next to Folders in the sidebar.</span>
+              </span>
+              <div class="segmented text" role="radiogroup" aria-label="Folder spacing" data-sidebar-setting="treeDensity">
+                <button type="button" role="radio" data-value="comfortable">Comfortable</button>
+                <button type="button" role="radio" data-value="compact">Compact</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="card-panel settings-card" data-tab="appearance" data-subtab="general" id="library-defaults">
+            <div class="card-head">
+              <div>
+                <h2>Notes list</h2>
+                <p class="muted">What the library starts with. The layout buttons and the View menu beside them change it for now; Make Default there saves it here.</p>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span>
+                <strong>Open at start</strong>
+                <span class="muted">Where the library opens when the app starts.</span>
+              </span>
+              <div class="segmented text" role="radiogroup" aria-label="Open at start" data-view-default="startView">
+                <button type="button" role="radio" data-value="all">All notes</button>
+                <button type="button" role="radio" data-value="favorites">Favorites</button>
+                <button type="button" role="radio" data-value="recent">Recently modified</button>
+                <button type="button" role="radio" data-value="last" title="The view or folder you had open when you quit">Last place</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span>
+                <strong>Layout</strong>
+                <span class="muted">Cards with page 1, a list with small pictures, or a compact list without them.</span>
+              </span>
+              <div class="segmented text" role="radiogroup" aria-label="Layout" data-view-default="layout">
+                <button type="button" role="radio" data-value="grid">Grid</button>
+                <button type="button" role="radio" data-value="list">List</button>
+                <button type="button" role="radio" data-value="compact">Compact</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span>
+                <strong>Thumbnail size</strong>
+                <span class="muted">How big the cards are in the grid.</span>
+              </span>
+              <div class="segmented text" role="radiogroup" aria-label="Thumbnail size" data-view-default="thumbSize">
+                <button type="button" role="radio" data-value="s">Small</button>
+                <button type="button" role="radio" data-value="m">Medium</button>
+                <button type="button" role="radio" data-value="l">Large</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span>
+                <strong>Group by</strong>
+                <span class="muted">Headings by folder, by the month a note was last changed, or by type.</span>
+              </span>
+              <div class="segmented text" role="radiogroup" aria-label="Group by" data-view-default="groupBy">
+                <button type="button" role="radio" data-value="none">None</button>
+                <button type="button" role="radio" data-value="folder">Folder</button>
+                <button type="button" role="radio" data-value="month">Month</button>
+                <button type="button" role="radio" data-value="type">Type</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span>
+                <strong>Subfolders</strong>
+                <span class="muted">In a folder, and in All notes: tiles above the notes, folders first among them, or every note below in a section per subfolder.</span>
+              </span>
+              <div class="segmented text" role="radiogroup" aria-label="Subfolders" data-view-default="subfolders">
+                <button type="button" role="radio" data-value="tiles">Tiles above</button>
+                <button type="button" role="radio" data-value="mixed" title="Folders first, then the notes directly in this folder">Mixed in</button>
+                <button type="button" role="radio" data-value="sections" title="Every note below the folder, in a section per subfolder">Sections</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span>
+                <strong>Notes per page</strong>
+                <span class="muted">All in one long page, or a page at a time with Previous and Next below the notes.</span>
+              </span>
+              <div class="segmented text" role="radiogroup" aria-label="Notes per page" data-view-default="pageSize">
+                <button type="button" role="radio" data-value="all">All</button>
+                <button type="button" role="radio" data-value="50">50</button>
+                <button type="button" role="radio" data-value="100">100</button>
+                <button type="button" role="radio" data-value="200">200</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="card-panel settings-card" data-tab="appearance" data-subtab="themes">
+            <div class="card-head">
+              <div>
+                <h2>Themes</h2>
+                <p class="muted" id="appearance-subtitle">Light or dark, and a colour theme. Every theme comes in both, shown side by side.</p>
               </div>
             </div>
             <div class="setting-row">
@@ -369,13 +656,24 @@
                 <strong>Mode</strong>
                 <span class="muted">System follows your computer's light or dark setting.</span>
               </span>
-              <div class="segmented text" id="mode-group" role="radiogroup" aria-label="Mode">
+              <div class="segmented text mode-group" role="radiogroup" aria-label="Mode">
                 <button type="button" role="radio" data-mode="system">System</button>
                 <button type="button" role="radio" data-mode="light">Light</button>
                 <button type="button" role="radio" data-mode="dark">Dark</button>
               </div>
             </div>
-            <div class="theme-grid" id="theme-grid" role="radiogroup" aria-label="Theme"></div>
+            <div class="setting-row">
+              <span>
+                <strong>Pages in dark mode</strong>
+                <span class="muted">Dark paper and light ink in the theme's colours; coloured ink keeps its colour. Printing and exports stay as they are.</span>
+              </span>
+              <div class="segmented text" id="dark-pages-group" role="radiogroup" aria-label="Pages in dark mode">
+                <button type="button" role="radio" data-dark-pages="notebooks" title="Handwritten notebooks go dark; PDFs and EPUBs keep white pages">Notebooks</button>
+                <button type="button" role="radio" data-dark-pages="all" title="Every note goes dark, PDFs and EPUBs too">All notes</button>
+                <button type="button" role="radio" data-dark-pages="off" title="Pages stay white, like the tablet">Off</button>
+              </div>
+            </div>
+            <div class="theme-groups" id="theme-groups" role="radiogroup" aria-label="Theme"></div>
           </section>
 
           <p class="about muted">
@@ -475,6 +773,13 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" /></svg>
             <span id="reader-download-label">Download</span>
           </button>
+          <button type="button" id="reader-annotate" aria-pressed="false" title="Draw, highlight, add text and comments, then save the PDF to the tablet" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4zM13.5 6.5l4 4" /></svg>
+            Annotate
+          </button>
+          <button type="button" class="icon" id="reader-dark" aria-pressed="false" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z" /></svg>
+          </button>
           <button type="button" class="icon" id="reader-print" title="Print (⌘P)" aria-label="Print" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v6H7z" /></svg>
           </button>
@@ -485,6 +790,40 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4" /></svg>
           </button>
         </header>
+        <!-- Annotating a PDF (the Annotate button): tools, colours, sizes; Save writes a new PDF. -->
+        <div class="annot-bar" id="annot-bar" hidden>
+          <div class="annot-tools" id="annot-tools" role="radiogroup" aria-label="Tool">
+            <button type="button" role="radio" data-tool="browse" title="Scroll and read comments (V)" aria-label="Scroll and read comments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l12 7-5.5 1.5L10 18z" /></svg></button>
+            <button type="button" role="radio" data-tool="pen" title="Pen (P)" aria-label="Pen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z" /></svg></button>
+            <button type="button" role="radio" data-tool="highlighter" title="Highlighter (H)" aria-label="Highlighter"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14.5 15.5 8l3 3L12 17.5zM9 14.5l-2 2 3 3h3l1-2M15.5 8l2-2 3 3-2 2" /><path d="M4 21h6" /></svg></button>
+            <button type="button" role="radio" data-tool="eraser" title="Eraser: removes what it touches (E)" aria-label="Eraser: removes what it touches"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 20H20M4.6 15.4l9.9-9.9a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L11 19H8.2l-3.6-3.6zM9 11l5 5" /></svg></button>
+            <button type="button" role="radio" data-tool="text" title="Text box (T)" aria-label="Text box"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6V4.5h14V6M12 4.5v15M9 19.5h6" /></svg></button>
+            <button type="button" role="radio" data-tool="line" title="Line (L)" aria-label="Line"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5" /></svg></button>
+            <button type="button" role="radio" data-tool="arrow" title="Arrow (A)" aria-label="Arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M10 5h9v9" /></svg></button>
+            <button type="button" role="radio" data-tool="rect" title="Rectangle (R)" aria-label="Rectangle"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1" /></svg></button>
+            <button type="button" role="radio" data-tool="ellipse" title="Ellipse (O)" aria-label="Ellipse"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="8.5" ry="6.5" /></svg></button>
+            <button type="button" role="radio" data-tool="note" title="Comment (C)" aria-label="Comment"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-7l-4.5 4v-4H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 8.5h8M8 12h5" /></svg></button>
+          </div>
+          <span class="annot-sep" aria-hidden="true"></span>
+          <div class="annot-colors" id="annot-colors" role="radiogroup" aria-label="Colour"></div>
+          <div class="segmented annot-sizes" id="annot-sizes" role="radiogroup" aria-label="Size"></div>
+          <span class="annot-sep" aria-hidden="true"></span>
+          <button type="button" class="icon" id="annot-undo" title="Undo (⌘Z)" aria-label="Undo">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
+          </button>
+          <button type="button" class="icon" id="annot-redo" title="Redo (⇧⌘Z)" aria-label="Redo">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></svg>
+          </button>
+          <span class="annot-status muted" id="annot-status" aria-live="polite"></span>
+          <button type="button" class="icon-button" id="annot-show-copy" title="Show the copy in its folder" aria-label="Show the copy in its folder" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" /></svg>
+          </button>
+          <button type="button" class="icon-button" id="annot-upload" aria-label="Upload to the tablet" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 20h14" /></svg>
+          </button>
+          <button type="button" id="annot-done">Done</button>
+          <button type="button" class="primary" id="annot-save">Save…</button>
+        </div>
         <div class="reader-body">
           <div class="reader-state" id="reader-state">
             <span class="spinner" id="reader-spinner" aria-hidden="true"></span>
@@ -515,10 +854,70 @@
       </div>
     </div>
 
+    <!-- Settings forms: encryption and passcode (built by openDialog in app.js). -->
+    <div class="modal-backdrop" id="dialog" hidden>
+      <form class="modal card-panel" id="dialog-form" role="dialog" aria-modal="true" aria-labelledby="dialog-title" novalidate>
+        <h2 id="dialog-title"></h2>
+        <div class="dialog-body" id="dialog-body"></div>
+        <p class="form-status error" id="dialog-error" aria-live="assertive"></p>
+        <div class="row end">
+          <button type="button" id="dialog-cancel">Cancel</button>
+          <button type="submit" class="primary" id="dialog-ok"></button>
+        </div>
+      </form>
+    </div>
+
+    <!-- The encrypted notes folder, until its password is given. -->
+    <div class="lock-screen" id="vault-screen" hidden>
+      <form class="lock-card card-panel" id="vault-form" novalidate>
+        <span class="lock-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" /></svg></span>
+        <h2 id="vault-screen-title">Your notes folder is encrypted</h2>
+        <p class="muted" id="vault-screen-text"></p>
+        <input type="password" id="vault-password" autocomplete="current-password" placeholder="Password" aria-label="Password" />
+        <label class="check-row" id="vault-screen-remember-row">
+          <input type="checkbox" id="vault-screen-remember" />
+          Remember on this computer
+        </label>
+        <p class="form-status error" id="vault-error" aria-live="assertive"></p>
+        <div class="row center">
+          <button type="button" id="vault-other-folder">Choose Another Folder…</button>
+          <button type="submit" class="primary" id="vault-unlock">Unlock</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- The app lock: covers everything. -->
+    <div class="lock-screen opaque" id="lock-screen" hidden>
+      <form class="lock-card card-panel" id="lock-form" novalidate>
+        <img class="modal-icon" src="../resources/icon.svg" alt="" />
+        <h2>FlosForge ArEm Buddy is locked</h2>
+        <p class="muted" id="lock-hint">Enter your passcode to continue.</p>
+        <input type="password" id="lock-passcode" autocomplete="current-password" placeholder="Passcode" aria-label="Passcode" />
+        <p class="form-status error" id="lock-error" aria-live="assertive"></p>
+        <div class="row center">
+          <button type="button" id="lock-touchid-button" hidden>Use Touch ID</button>
+          <button type="submit" class="primary" id="lock-unlock">Unlock</button>
+        </div>
+        <button type="button" class="link" id="lock-forgot">Forgot the passcode?</button>
+      </form>
+    </div>
+
     <!-- Filled with the open note's pages while printing; the only thing that prints. -->
     <div id="print-sheet" aria-hidden="true"></div>
 
     <script src="app.js"></script>
     <script type="module" src="pdf-view.mjs"></script>
-  </body>
+      <!-- Dark pages: paper (white) becomes the theme's background and ink (black) its text colour;
+         the hue turn keeps coloured ink its colour. app.js sets the colours from the theme. -->
+    <svg class="filters" aria-hidden="true" focusable="false">
+      <filter id="page-dark" color-interpolation-filters="sRGB">
+        <feColorMatrix type="hueRotate" values="180" />
+        <feComponentTransfer>
+          <feFuncR id="page-dark-r" type="table" tableValues="1 0" />
+          <feFuncG id="page-dark-g" type="table" tableValues="1 0" />
+          <feFuncB id="page-dark-b" type="table" tableValues="1 0" />
+        </feComponentTransfer>
+      </filter>
+    </svg>
+</body>
 </html>

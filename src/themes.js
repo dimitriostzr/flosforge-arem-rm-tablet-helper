@@ -6,6 +6,16 @@ const { themes: THEMES } = require('./themes.json');
 
 const DEFAULT_THEME_ID = 'ink';
 const MODES = ['system', 'light', 'dark'];
+// In dark mode, which notes' pages are drawn dark (paper in the theme's background, ink in its
+// text colour): handwritten notebooks only (PDFs and EPUBs may hold photos), every note, or none.
+const DARK_PAGES = ['notebooks', 'all', 'off'];
+// The Themes page lists themes under these headings, in this order.
+const GROUPS = [
+  { id: 'everyday', name: 'Everyday', description: 'Quiet themes for any time of day.' },
+  { id: 'soft', name: 'Soft', description: 'Gentle colours, warm and easy on the eyes.' },
+  { id: 'retro', name: 'Retro', description: 'Terminals, typewriters and drawing boards.' },
+  { id: 'neon', name: 'Neon', description: 'Bright accents that glow in the dark.' },
+];
 
 function themeById(id) {
   return THEMES.find((t) => t.id === id) ?? THEMES.find((t) => t.id === DEFAULT_THEME_ID);
@@ -26,4 +36,4 @@ function contrast(a, b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-module.exports = { THEMES, DEFAULT_THEME_ID, MODES, themeById, contrast };
+module.exports = { THEMES, GROUPS, DEFAULT_THEME_ID, MODES, DARK_PAGES, themeById, contrast };

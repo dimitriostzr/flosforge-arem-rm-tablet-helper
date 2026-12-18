@@ -11,10 +11,29 @@
 }
 
 body.app {
+  --sidebar-width: 236px;
   display: grid;
-  grid-template-columns: 236px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
+  transition: grid-template-columns 0.18s ease;
+}
+
+/* Folded: a strip of icons. On macOS the traffic lights sit at its top, from about 12px to
+   71px in, so it's 84px wide: as much room on their right as on their left, and the icons
+   below centred under them. */
+body.app.sidebar-collapsed {
+  --sidebar-width: 72px;
+}
+
+[data-platform='darwin'] body.app.sidebar-collapsed {
+  --sidebar-width: 84px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.app {
+    transition: none;
+  }
 }
 
 /* The window is dragged by its blank top areas (the system title bar is hidden). */
@@ -36,6 +55,8 @@ body.app {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   background: var(--sidebar);
   border-right: 1px solid var(--border);
 }
@@ -67,13 +88,13 @@ body.app {
 }
 
 .brand-name {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 650;
   letter-spacing: -0.01em;
 }
 
 .brand-sub {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--muted);
 }
 
@@ -91,6 +112,205 @@ body.app {
   text-transform: uppercase;
   color: var(--muted);
   margin: 18px 10px 6px;
+}
+
+/* "Folders", with the tree's spacing switch on the right. */
+.tree-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 18px 2px 6px 10px;
+}
+
+.tree-head[hidden] {
+  display: none;
+}
+
+.sidebar-nav .tree-head h3 {
+  margin: 0;
+}
+
+.tree-density {
+  display: inline-flex;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--border) 45%, transparent);
+}
+
+.tree-density button {
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+}
+
+.tree-density button:hover:not(:disabled) {
+  color: var(--text);
+  background: none;
+}
+
+.tree-density button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.tree-density svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Compact: shorter rows, smaller type and counts, a tighter indent. */
+.tree.compact {
+  --indent: 12px;
+}
+
+.tree.compact .nav-item {
+  height: 26px;
+  gap: 7px;
+  font-size: 12.5px;
+  border-radius: 6px;
+}
+
+.tree.compact .nav-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.tree.compact .count {
+  font-size: 10.5px;
+  line-height: 16px;
+  min-width: 18px;
+  padding: 0 5px;
+}
+
+.tree.compact {
+  gap: 0;
+}
+
+/* Tree lines: from under an open folder's arrow down to its last subfolder. */
+.tree.lines ul[role='group'] {
+  position: relative;
+}
+
+.tree.lines ul[role='group']::before {
+  content: '';
+  position: absolute;
+  left: calc(18px + var(--depth, 0) * var(--indent, 14px));
+  top: 0;
+  bottom: 10px;
+  width: 1px;
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  pointer-events: none;
+}
+
+/* Explorer: Up, the folder it's in, then its subfolders (an arrow on those with more inside). */
+.nav-item.explorer-up {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.tree.compact .nav-item.explorer-up {
+  font-size: 12px;
+}
+
+.nav-item.explorer-here {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.nav-item .drill {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  margin: 0 -2px 0 -4px;
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+.nav-item .drill svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Find a folder in the explorer: each match with where it is, on a second line. */
+.nav-item.with-path {
+  height: auto;
+  min-height: 34px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.tree.compact .nav-item.with-path {
+  min-height: 26px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.nav-item.with-path .nav-label {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.nav-name,
+.nav-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-path {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* Find a folder, above the tree. */
+.folder-filter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 0 0 6px;
+}
+
+.folder-filter[hidden] {
+  display: none;
+}
+
+.folder-filter svg {
+  position: absolute;
+  left: 9px;
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.folder-filter input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px 0 28px;
+  font-size: 12.5px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+}
+
+/* While finding: the parents of a match are there for context. */
+.nav-item.tree-context {
+  color: var(--muted);
+}
+
+.nav-label mark {
+  background: color-mix(in srgb, var(--primary) 22%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
 }
 
 .nav {
@@ -119,7 +339,7 @@ body.app {
   border: 0;
   border-radius: 8px;
   background: none;
-  padding: 0 8px 0 calc(10px + var(--depth, 0) * 14px);
+  padding: 0 8px 0 calc(10px + var(--depth, 0) * var(--indent, 14px));
   color: var(--muted);
   text-align: left;
 }
@@ -196,34 +416,273 @@ body.app {
   gap: 10px;
 }
 
-.status-block {
+/* Settings, Lock, About and the fold button, in one row (shortcuts are in the tooltips). */
+.foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.foot-button,
+.foot-icon {
+  height: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+}
+
+.foot-button {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 9px;
+  padding: 0 8px 0 10px;
+}
+
+.foot-icon {
+  flex: none;
+  width: 34px;
+  padding: 0;
+}
+
+.foot-button:hover:not(:disabled),
+.foot-icon:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--hover) 70%, transparent);
+  color: var(--text);
+}
+
+.foot-button.active,
+.foot-icon.active {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.foot-button.active {
+  font-weight: 500;
+}
+
+.foot-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.foot-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.toggle-chevron {
+  transition: transform 0.18s ease;
+  transform-origin: 14.5px 12px;
+}
+
+.sidebar-collapsed .toggle-chevron {
+  transform: scaleX(-1);
+}
+
+/* The tablet: one card with its name and connection, the notes, Reload and the notes folder. */
+.device-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.04);
+  overflow: hidden;
+  --state: var(--muted);
+}
+
+.device-card[data-state='ok'] {
+  --state: var(--success);
+}
+
+.device-card[data-state='warn'] {
+  --state: var(--warning);
+}
+
+.device-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 2px 10px 0;
+  padding: 10px 8px 0 10px;
 }
 
-.status-text {
+.device-icon {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  color: var(--state);
+  background: color-mix(in srgb, var(--state) 12%, var(--surface));
+}
+
+.device-icon svg {
+  width: 19px;
+  height: 19px;
+}
+
+/* The connection dot, as a badge on the tablet. */
+.device-icon .status-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface);
+  box-shadow: none;
+}
+
+.device-text {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   line-height: 1.3;
-  min-width: 0;
 }
 
-.status-text strong {
+.device-text strong {
   font-weight: 600;
-}
-
-.status-text span {
-  font-size: 11.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-button.wide {
-  width: 100%;
-  background: var(--surface);
+.device-status {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--state);
+}
+
+.device-card[data-state='off'] .device-status {
+  color: var(--muted);
+}
+
+.device-reload {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+
+.device-reload:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.device-reload:disabled {
+  opacity: 0.35;
+}
+
+.device-reload.spinning svg {
+  animation: spin 0.9s linear infinite;
+}
+
+.device-reload.spinning:disabled {
+  opacity: 0.8;
+}
+
+.device-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 12px 10px 54px; /* under the name, past the icon */
+  font-size: 12px;
+  min-height: 8px;
+}
+
+.device-detail .muted {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; /* wraps rather than cutting off; a long note name still ends in … */
+  overflow-wrap: anywhere;
+}
+
+.device-detail .muted:empty {
+  display: none;
+}
+
+.device-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--state) 16%, transparent);
+  overflow: hidden;
+}
+
+.device-progress[hidden] {
+  display: none;
+}
+
+.device-progress span {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: var(--state);
+  transition: width 0.3s ease;
+}
+
+/* The notes folder: the card's footer, opens it in Finder / Explorer. */
+.device-folder {
+  height: auto;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 9px 12px 9px 18px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--surface-alt) 60%, var(--surface));
+  text-align: left;
+}
+
+.device-folder:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.device-folder > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.device-folder-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.device-folder-text span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.device-folder-text strong {
+  font-weight: 500;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-folder-go {
+  width: 14px !important;
+  height: 14px !important;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.device-folder:hover .device-folder-go,
+.device-folder:focus-visible .device-folder-go {
+  opacity: 1;
 }
 
 /* ------------------------------------------------------------------ Views */
@@ -243,32 +702,43 @@ button.wide {
   background: var(--background);
 }
 
+/* One line: where you are (breadcrumb, title, count) on the left, the actions on the right.
+   Only a window too narrow for both puts the actions on a line of their own. */
 .page-head {
   flex: none;
   display: flex;
-  align-items: flex-end;
-  gap: 16px;
-  padding: 26px calc(28px + var(--controls-width)) 16px 28px;
-  min-height: 92px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 16px calc(28px + var(--controls-width)) 12px 28px;
+  min-height: 62px;
 }
 
 .page-titles {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 200px;
+  white-space: nowrap;
 }
 
 .page-titles h1 {
-  font-size: 22px;
+  flex: 0 1 auto; /* the breadcrumb gives way long before the title or the count */
+  min-width: 3em;
+  font-size: 20px;
   font-weight: 650;
   letter-spacing: -0.015em;
   line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .page-titles p {
-  margin-top: 3px;
+  flex: none; /* the count stays whole; a long search line is cut at half the row */
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .page-actions {
@@ -276,16 +746,24 @@ button.wide {
   align-items: center;
   gap: 8px;
   flex: none;
+  margin-left: auto;
 }
 
-/* Breadcrumb above a folder's title. */
+/* Breadcrumb before a folder's title: "My files / Work / Project /". When it doesn't fit, the
+   middle steps fold into "…" (fitCrumbs in app.js). */
 .crumbs {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  align-items: baseline;
   gap: 2px;
-  margin: 0 0 4px -4px;
-  font-size: 12px;
+  flex: 0 40 auto;
+  min-width: 0;
+  overflow: hidden;
+  margin: 0 -6px 0 -4px; /* the trailing slash sits as close to the title as to the step before */
+  font-size: 14px;
+}
+
+.crumbs[hidden] {
+  display: none;
 }
 
 .crumb {
@@ -295,6 +773,26 @@ button.wide {
   padding: 1px 4px;
   border-radius: 4px;
   color: var(--muted);
+  font-size: inherit;
+  max-width: 16em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+
+.crumb-step {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  flex: none;
+}
+
+.crumb-step[hidden] {
+  display: none;
+}
+
+.crumbs > .crumb {
+  flex: none;
 }
 
 .crumb:hover:not(:disabled) {
@@ -303,11 +801,60 @@ button.wide {
 }
 
 .crumb-sep {
+  flex: none;
   color: var(--muted);
   opacity: 0.6;
 }
 
 /* ------------------------------------------------------------------ Toolbar */
+
+/* The head and toolbar stay at two lines in narrower windows: Upload and Select all lose
+   their words (they keep them as tooltips) before anything wraps. */
+#library-view {
+  container: library / inline-size;
+}
+
+@container library (max-width: 1040px) {
+  #upload {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  #upload .button-label,
+  #select-toggle-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .select-toggle {
+    padding: 0 10px;
+  }
+}
+
+/* Narrower still: the type and Favorites chips keep their dot or star and their count. */
+@container library (max-width: 860px) {
+  .toolbar .chip:not(.clear-chip) .chip-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  #type-chips .chip:first-child .chip-label {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+}
+
 
 .toolbar {
   flex: none;
@@ -333,8 +880,8 @@ button.wide {
   position: relative;
   display: flex;
   align-items: center;
-  flex: 1 1 150px !important; /* starts small and takes the leftover space, so it never forces a wrap */
-  min-width: 150px;
+  flex: 1 1 120px !important; /* starts small and takes the leftover space, so it never forces a wrap */
+  min-width: 120px;
   max-width: 340px;
 }
 
@@ -425,7 +972,15 @@ button.wide {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  flex-wrap: wrap;
+}
+
+#page-subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#filter-subfolders {
+  flex: none;
 }
 
 button.link.subtle {
@@ -481,6 +1036,80 @@ button.link.subtle {
 .segmented button[aria-pressed='true'] {
   background: var(--hover);
   color: var(--text);
+}
+
+/* The View menu: thumbnail size, grouping and subfolders, under its button. */
+.icon-button {
+  width: 34px;
+  padding: 0;
+}
+
+#view-options {
+  anchor-name: --view-options;
+}
+
+#view-options:has(+ .view-menu:popover-open) {
+  background: var(--hover);
+}
+
+.view-menu {
+  position-anchor: --view-options;
+  inset: auto;
+  top: anchor(bottom);
+  right: anchor(right);
+  margin: 6px 0 0;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 14px 16px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+  -webkit-app-region: no-drag;
+}
+
+.view-menu:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.view-menu-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.view-menu-row strong {
+  font-weight: 500;
+  font-size: 12.5px;
+}
+
+.view-menu-row .muted {
+  font-size: 12px;
+}
+
+.view-menu-row .muted:empty {
+  display: none;
+}
+
+.view-menu-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.view-menu-foot .spacer {
+  flex: 1;
+}
+
+.segmented button:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 /* ------------------------------------------------------------------ Results */
@@ -575,6 +1204,189 @@ button.link.subtle {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(184px, 1fr));
   gap: 16px;
+}
+
+/* Thumbnail sizes (Medium is the plain grid). */
+.grid[data-size='s'] {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.grid[data-size='s'] .note-body {
+  padding: 8px 10px 10px;
+}
+
+.grid[data-size='s'] .note-title {
+  font-size: 12.5px;
+}
+
+.grid[data-size='s'] .note-type {
+  display: none;
+}
+
+.grid[data-size='s'] .note-thumb .tile {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+}
+
+.grid[data-size='l'] {
+  grid-template-columns: repeat(auto-fill, minmax(264px, 1fr));
+  gap: 20px;
+}
+
+.grid[data-size='l'] .note-thumb {
+  aspect-ratio: 1 / 1; /* taller: more of page 1 shows */
+}
+
+.grid[data-size='l'] .note-image {
+  left: 12%;
+  top: 8%;
+  width: 76%;
+  height: 92%;
+}
+
+/* Group headings (Group by, and Sections per subfolder), across the grid or the list. */
+.group-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 2px 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.grid > .group-head:not(:first-child) {
+  margin-top: 14px;
+}
+
+.group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+}
+
+.group-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.group-title {
+  height: auto;
+  border: 0;
+  background: none;
+  padding: 2px 6px 2px 0;
+}
+
+button.group-title:hover:not(:disabled) {
+  background: none;
+  color: var(--primary);
+}
+
+.group-title .tile {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+
+.group-title .tile svg {
+  width: 13px;
+  height: 13px;
+}
+
+.group-count {
+  font-size: 12px;
+  color: var(--muted);
+  flex: none;
+}
+
+.table .group-row td,
+.table tbody tr.group-row:hover td {
+  background: var(--surface-alt);
+  padding: 6px 14px;
+}
+
+.table .group-row .group-head {
+  border: 0;
+  padding: 0;
+}
+
+.table .group-row .group-title {
+  font-size: 12.5px;
+}
+
+/* A folder among the notes (Subfolders: Mixed in). */
+.note.folder-card {
+  cursor: pointer;
+}
+
+.note-thumb.folder-thumb {
+  background: var(--surface-alt);
+}
+
+.folder-thumb .tile {
+  width: 54px;
+  height: 54px;
+  border-radius: 15px;
+}
+
+.folder-thumb .tile svg {
+  width: 28px;
+  height: 28px;
+}
+
+.grid[data-size='s'] .folder-thumb .tile {
+  width: 42px;
+  height: 42px;
+}
+
+.table .folder-row {
+  cursor: pointer;
+}
+
+.note.folder-card:focus-visible,
+.table .folder-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Compact list: one tight line per note, no pictures. */
+.table-wrap.compact .table td {
+  padding: 4px 14px;
+  font-size: 12.5px;
+}
+
+.table-wrap.compact .table th {
+  padding: 7px 14px;
+}
+
+.table-wrap.compact .row-name .tile,
+.table-wrap.compact .row-thumb {
+  display: none;
+}
+
+.table-wrap.compact .row-name strong {
+  font-weight: 500;
+}
+
+.table-wrap.compact .folder-row .row-name .tile {
+  display: inline-grid;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.table-wrap.compact .folder-row .row-name .tile svg {
+  width: 11px;
+  height: 11px;
+}
+
+.table-wrap.compact .folder-link {
+  font-size: 12.5px;
 }
 
 .note {
@@ -819,6 +1631,36 @@ button.link.subtle {
   border-radius: 50%;
 }
 
+/* Notes per page: Previous, where you are, Next. */
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 20px 0 8px;
+}
+
+.pager[hidden] {
+  display: none;
+}
+
+.pager button {
+  gap: 4px;
+}
+
+#pager-prev {
+  padding-left: 8px;
+}
+
+#pager-next {
+  padding-right: 8px;
+}
+
+#pager-text {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
 .empty {
   padding: 64px 16px;
   text-align: center;
@@ -940,6 +1782,59 @@ button.link.subtle {
   max-width: 760px;
 }
 
+/* Settings: the whole width, one tab at a time; cards sit side by side when there's room. */
+.settings-body.wide {
+  max-width: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  align-content: start;
+  align-items: start;
+  padding-top: 18px;
+}
+
+.settings-body.wide[data-cards='1'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-body.wide > .about {
+  grid-column: 1 / -1;
+}
+
+.settings-tabs {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  padding: 0 28px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-tabs [role='tab'] {
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 6px 6px 0 0;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.settings-tabs [role='tab']:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.settings-tabs [role='tab'][aria-selected='true'] {
+  color: var(--text);
+  border-bottom-color: var(--primary);
+}
+
+.settings-tabs [role='tab']:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 .settings-card {
   padding: 18px 20px;
   display: flex;
@@ -1027,6 +1922,51 @@ button.link.subtle {
   min-width: 0;
 }
 
+.toggle-row.disabled {
+  opacity: 0.55;
+}
+
+/* Settings → Appearance: General | Themes, above its cards. */
+.settings-subtabs {
+  grid-column: 1 / -1;
+  display: inline-flex;
+  justify-self: start;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--border) 50%, transparent);
+}
+
+.settings-subtabs[hidden] {
+  display: none;
+}
+
+.settings-subtabs [role='tab'] {
+  height: 28px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.settings-subtabs [role='tab']:hover:not(:disabled) {
+  color: var(--text);
+  background: none;
+}
+
+.settings-subtabs [role='tab'][aria-selected='true'] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.settings-subtabs [role='tab']:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 .toggle-row {
   display: flex;
   align-items: center;
@@ -1081,14 +2021,6 @@ input.switch:checked::after {
 input.switch:disabled {
   opacity: 0.5;
   cursor: default;
-}
-
-.toggle-row.disabled {
-  cursor: default;
-}
-
-.toggle-row.disabled > span {
-  opacity: 0.6;
 }
 
 /* A short "why this is unavailable" line inside a settings card. */
@@ -1324,7 +2256,7 @@ input.switch:disabled {
 .pdf-page {
   position: relative;
   margin: 0 auto 16px;
-  background: #fff; /* paper stays white in dark mode, like the tablet */
+  background: #fff; /* white paper, like the tablet, unless dark pages are on (below) */
   border-radius: 3px;
   box-shadow:
     0 1px 2px rgb(16 24 40 / 0.08),
@@ -1336,6 +2268,33 @@ input.switch:disabled {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* Dark pages (Settings → Appearance, or the reader's moon button): the #page-dark filter in
+   app.html turns white paper into the theme's background and black ink into its text colour.
+   Only the screen changes: printing, PNG export and the PDF files keep their colours. */
+.reader.dark-pages .pdf-page,
+.reader.dark-pages .rail-thumb {
+  background: var(--background);
+}
+
+.reader.dark-pages .pdf-page canvas,
+.reader.dark-pages .rail-thumb canvas,
+.dark-pages-all .note-image,
+.dark-pages-notebooks .note-image[data-type='notebook'] {
+  filter: url(#page-dark);
+}
+
+#reader-dark[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--primary);
+}
+
+svg.filters {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
 }
 
 .reader-tools {
@@ -1387,11 +2346,8 @@ input.switch:disabled {
 /* ------------------------------------------------------------------ Narrow */
 
 @media (max-width: 980px) {
-  body.app {
-    grid-template-columns: 200px minmax(0, 1fr);
-  }
-  .brand-sub {
-    display: none;
+  body.app:not(.sidebar-collapsed) {
+    --sidebar-width: 200px;
   }
 }
 
@@ -1419,13 +2375,41 @@ input.switch:disabled {
   font-size: 12.5px;
 }
 
-.theme-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 10px;
+/* A monospace theme's name is set in its own font. */
+.theme-label strong.mono {
+  font-family: var(--mono);
+  font-size: inherit;
+  user-select: none;
 }
 
-/* Each card is drawn in its own theme (the --t-* colours are set per card). */
+.theme-group + .theme-group {
+  margin-top: 18px;
+}
+
+.theme-group-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 10px;
+}
+
+.theme-group-head h3 {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.theme-group-head p {
+  font-size: 12.5px;
+}
+
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 12px;
+}
+
+/* Each card is drawn in its own theme (the --t-* colours are set per card, and per miniature). */
 .theme-card {
   position: relative;
   height: auto;
@@ -1433,17 +2417,22 @@ input.switch:disabled {
   display: flex;
   flex-direction: column;
   align-items: stretch;
+  justify-content: flex-start;
   overflow: hidden;
   text-align: left;
-  border-radius: 10px;
+  white-space: normal; /* buttons don't wrap; the descriptions do */
+  border-radius: 12px;
   border: 1px solid var(--t-border);
   background: var(--t-bg);
   color: var(--t-fg);
+  transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease;
 }
 
 .theme-card:hover:not(:disabled) {
   background: var(--t-bg);
-  border-color: color-mix(in srgb, var(--t-primary) 50%, var(--t-border));
+  border-color: color-mix(in srgb, var(--t-primary) 55%, var(--t-border));
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.12);
 }
 
 .theme-card.selected {
@@ -1451,69 +2440,100 @@ input.switch:disabled {
   box-shadow: 0 0 0 1px var(--t-primary);
 }
 
-.theme-preview {
+.theme-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* The light and the dark miniature, side by side. */
+.theme-minis {
   display: flex;
-  height: 62px;
   border-bottom: 1px solid var(--t-border);
 }
 
-.theme-preview i {
+.theme-mini {
+  flex: 1;
+  display: flex;
+  height: 76px;
+  background: var(--t-bg);
+}
+
+.theme-mini i {
   display: block;
   height: 4px;
   border-radius: 2px;
   background: var(--t-muted);
-  opacity: 0.55;
+  opacity: 0.5;
 }
 
-.tp-sidebar {
-  width: 30%;
-  padding: 10px 8px;
+.tm-sidebar {
+  width: 28%;
+  padding: 10px 6px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   background: var(--t-sidebar);
   border-right: 1px solid var(--t-border);
 }
 
-.tp-sidebar .tp-accent {
+.tm-sidebar .tm-accent {
   background: var(--t-primary);
   opacity: 1;
-  width: 80%;
 }
 
-.tp-panel {
+.tm-main {
   flex: 1;
-  margin: 10px 8px;
-  padding: 8px;
+  min-width: 0;
+  padding: 10px 8px 8px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  border-radius: 5px;
-  border: 1px solid var(--t-border);
-  background: var(--t-surface);
+  gap: 7px;
 }
 
-.tp-panel .tp-text {
+.tm-main .tm-title {
+  width: 55%;
+  height: 5px;
   background: var(--t-fg);
   opacity: 0.85;
-  width: 70%;
 }
 
-.tp-dot {
-  align-self: center;
-  margin-right: 10px;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--t-alt);
+.tm-notes {
+  flex: 1;
+  display: flex;
+  gap: 4px;
 }
 
-.tp-dot i {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+.tm-notes i {
+  flex: 1;
+  height: auto;
+  border-radius: 3px;
+  border: 1px solid var(--t-border);
+  background: var(--t-surface);
+  opacity: 1;
+}
+
+.tm-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.tm-caption {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--t-muted);
+}
+
+.theme-mini.in-use .tm-caption {
+  color: var(--t-primary);
+}
+
+.tm-foot .tm-button {
+  width: 22px;
+  height: 9px;
+  border-radius: 3px;
   background: var(--t-primary);
   opacity: 1;
 }
@@ -1521,7 +2541,8 @@ input.switch:disabled {
 .theme-label {
   display: flex;
   flex-direction: column;
-  padding: 8px 12px 10px;
+  gap: 2px;
+  padding: 10px 34px 12px 14px;
   min-width: 0;
 }
 
@@ -1529,23 +2550,29 @@ input.switch:disabled {
   font-weight: 600;
 }
 
-.theme-label strong.mono {
-  font-family: var(--mono);
-}
-
 .theme-label span {
-  font-size: 11.5px;
+  font-size: 12px;
+  line-height: 1.35;
   color: var(--t-muted);
+  /* Up to two lines, then an ellipsis (the card's tooltip has the whole description). */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .theme-check {
   position: absolute;
-  right: 10px;
+  right: 12px;
   bottom: 22px;
-  color: var(--t-primary);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  background: var(--t-primary);
+  color: var(--t-on-primary);
   font-weight: 700;
 }
 
@@ -1849,4 +2876,433 @@ div.sub-section:not(.setting-row) {
 
 .drop-overlay.on-folder {
   background: transparent;
+}
+
+/* ------------------------------------------------------------------ App lock, encryption */
+
+.lock-options {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* The lock screen and the encrypted folder's password screen cover the whole window. */
+.lock-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--background) 82%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-app-region: drag; /* the window can still be moved */
+}
+
+.lock-screen.opaque {
+  z-index: 300;
+  background: var(--background);
+}
+
+.lock-card {
+  width: min(380px, 100%);
+  padding: 28px 26px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  text-align: center;
+  box-shadow: var(--shadow-pop);
+  -webkit-app-region: no-drag;
+}
+
+.lock-card .modal-icon,
+.lock-card .lock-icon {
+  align-self: center;
+}
+
+.lock-card h2 {
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.lock-card input[type='password'] {
+  height: 36px;
+  text-align: center;
+}
+
+.lock-card .form-status {
+  margin-top: 0;
+}
+
+.lock-card button.link {
+  align-self: center;
+  font-size: 12px;
+}
+
+.lock-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: var(--surface-alt);
+  color: var(--primary);
+}
+
+.lock-icon svg {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.lock-card .check-row {
+  justify-content: center;
+}
+
+/* While locked, nothing of the library is drawn underneath (nor in window previews). */
+body.locked .sidebar,
+body.locked .content,
+body.locked .modal-backdrop {
+  visibility: hidden;
+}
+
+/* The settings forms in #dialog. */
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dialog-body .field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dialog-body .field > span {
+  font-weight: 500;
+}
+
+.dialog-body .hint {
+  font-size: 12px;
+}
+
+.dialog-body .choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.dialog-body .choice:has(input:checked) {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 7%, transparent);
+}
+
+.dialog-body .choice input {
+  margin-top: 3px;
+  accent-color: var(--primary);
+}
+
+.dialog-body .choice > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dialog-body .choice strong {
+  font-weight: 500;
+}
+
+.dialog-body .check-row {
+  align-items: flex-start;
+}
+
+.dialog-body .check-row input {
+  margin-top: 3px;
+}
+
+.dialog-body textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  padding: 8px 10px;
+  resize: vertical;
+  min-height: 90px;
+}
+
+.dialog-body textarea:focus {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+
+.dialog-body .check-row.disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+/* ------------------------------------------------------------------ Annotating */
+
+#reader-annotate[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+}
+
+.annot-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.annot-bar[hidden] {
+  display: none;
+}
+
+.annot-tools {
+  display: flex;
+  gap: 2px;
+}
+
+.annot-tools button {
+  width: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+
+.annot-tools button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+
+.annot-tools button svg {
+  width: 18px;
+  height: 18px;
+}
+
+.annot-sep {
+  width: 1px;
+  height: 22px;
+  background: var(--border);
+}
+
+.annot-colors {
+  display: flex;
+  gap: 4px;
+}
+
+.annot-colors[hidden],
+.annot-sizes[hidden] {
+  display: none;
+}
+
+.swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+  background: var(--swatch);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.swatch:hover:not(:disabled) {
+  background: var(--swatch);
+  box-shadow: 0 0 0 1px var(--muted);
+}
+
+.swatch[aria-checked='true'] {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+
+.annot-sizes button {
+  width: 32px;
+}
+
+.size-dot {
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.size-a {
+  font-size: var(--glyph);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.annot-status {
+  flex: 1 1 0; /* takes the room that's left, and gives it up first */
+  min-width: 64px;
+  text-align: right;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The drawing layer over each page: its viewBox is the page at 100%, so it zooms along. */
+.annot-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1; /* above the page's canvas, which is swapped in as it renders */
+  overflow: visible;
+  mix-blend-mode: multiply; /* highlights tint the page rather than cover it */
+  touch-action: none;
+  stroke: none; /* not the icons' outline (style.css): each mark sets its own */
+}
+
+.reader[data-tool='browse'] .annot-layer {
+  pointer-events: none;
+  touch-action: auto;
+}
+
+.reader[data-tool='browse'] .annot-note {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.reader.annotating:not([data-tool='browse']) .annot-layer {
+  cursor: crosshair;
+}
+
+.reader.annotating[data-tool='text'] .annot-layer {
+  cursor: text;
+}
+
+.reader.annotating[data-tool='eraser'] .annot-layer {
+  cursor: cell;
+}
+
+.reader.annotating[data-tool='note'] .annot-layer {
+  cursor: copy;
+}
+
+.annot-text {
+  white-space: pre;
+  user-select: none;
+}
+
+/* A text box being typed: on the page, at the page's zoom. */
+.annot-editor {
+  position: absolute;
+  z-index: 2;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 1.5px dashed color-mix(in srgb, var(--primary) 70%, transparent);
+  outline-offset: 3px;
+  background: transparent;
+  line-height: 1.2;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+}
+
+/* ------------------------------------------------------------------ Folded sidebar */
+
+.sidebar-collapsed .brand {
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.sidebar-collapsed .brand-text,
+.sidebar-collapsed #folders-head,
+.sidebar-collapsed .folder-filter,
+.sidebar-collapsed #nav-folders,
+.sidebar-collapsed .nav-label,
+.sidebar-collapsed .nav-item .count,
+.sidebar-collapsed .foot-label,
+.sidebar-collapsed .device-text,
+.sidebar-collapsed #status-detail,
+.sidebar-collapsed .device-folder-text,
+.sidebar-collapsed .device-folder-go {
+  display: none;
+}
+
+.sidebar-collapsed .sidebar-nav {
+  padding: 8px 12px;
+}
+
+.sidebar-collapsed .nav-item {
+  justify-content: center;
+  padding: 0;
+  height: 38px;
+}
+
+.sidebar-collapsed .nav-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.sidebar-collapsed .sidebar-foot {
+  padding: 8px 12px 12px;
+  align-items: stretch;
+}
+
+.sidebar-collapsed .foot-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.sidebar-collapsed .foot-button,
+.sidebar-collapsed .foot-icon {
+  flex: none;
+  width: auto;
+  height: 38px;
+  justify-content: center;
+  padding: 0;
+}
+
+.sidebar-collapsed .foot-button .nav-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.sidebar-collapsed .device-card {
+  border-radius: 10px;
+}
+
+.sidebar-collapsed .device-row {
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0 2px;
+}
+
+.sidebar-collapsed .device-detail {
+  padding: 0 7px 6px;
+  min-height: 0;
+}
+
+.sidebar-collapsed .device-folder {
+  justify-content: center;
+  padding: 9px 0;
 }

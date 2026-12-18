@@ -9,7 +9,7 @@ const path = require('node:path');
 
 const { RemarkableClient, normalizeAddress, DEFAULT_BASE_URL } = require('../src/remarkable');
 const { Config } = require('../src/config');
-const { syncAll, exportDocuments, fetchPdf, savedCopy, savedCopies, savedFile, localLibrary, MANIFEST_NAME, TEMP_SUFFIX, VERSIONS_DIR } = require('../src/sync');
+const { syncAll, exportDocuments, fetchPdf, savedCopy, savedCopies, savedFile, localLibrary, markGoneFromTablet, MANIFEST_NAME, TEMP_SUFFIX, VERSIONS_DIR } = require('../src/sync');
 const { TextIndex, foldText } = require('../src/textindex');
 const { combinePdfs } = require('../src/combine');
 const { sanitizeFileName } = require('../src/sanitize');
@@ -147,17 +147,17 @@ describe('Config appearance', () => {
   test('defaults to System + Ink, persists changes, ignores bad values', async () => {
     const dir = await tmpDir();
     const config = await new Config(dir).load();
-    assert.deepEqual(config.appearance, { mode: 'system', theme: 'ink' });
+    assert.deepEqual(config.appearance, { mode: 'system', theme: 'ink', darkPages: 'notebooks' });
 
-    assert.deepEqual(await config.setAppearance({ mode: 'dark', theme: 'phosphor' }), { mode: 'dark', theme: 'phosphor' });
-    assert.deepEqual((await new Config(dir).load()).appearance, { mode: 'dark', theme: 'phosphor' });
+    assert.deepEqual(await config.setAppearance({ mode: 'dark', theme: 'phosphor' }), { mode: 'dark', theme: 'phosphor', darkPages: 'notebooks' });
+    assert.deepEqual((await new Config(dir).load()).appearance, { mode: 'dark', theme: 'phosphor', darkPages: 'notebooks' });
 
     await config.setAppearance({ mode: 'sepia' }); // not a mode: kept as is
     assert.equal(config.appearance.mode, 'dark');
     await config.setAppearance({ theme: 'no-such-theme' }); // unknown theme: the default
     assert.equal(config.appearance.theme, 'ink');
     await config.setAppearance({ mode: 'light' }); // one part at a time
-    assert.deepEqual(config.appearance, { mode: 'light', theme: 'ink' });
+    assert.deepEqual(config.appearance, { mode: 'light', theme: 'ink', darkPages: 'notebooks' });
   });
 });
 
@@ -533,6 +533,12 @@ describe('sync against a mock tablet', () => {
     assert.deepEqual(byId['id-0004'].folders, ['Work / Projects', '..']);
   });
 
+  test('library() and listDocuments() leave out notes the tablet marks as deleted', async () => {
+    tablet.docs.push({ ID: 'id-gone', VissibleName: 'Binned', Parent: '', deleted: true, ModifiedClient: '2026-01-05T00:00:00Z' });
+    assert.ok(!(await client.library()).docs.some((d) => d.id === 'id-gone'));
+    assert.ok(!(await client.listDocuments()).some((d) => d.id === 'id-gone'));
+  });
+
   test('downloading one folder lists only that folder (recursively) and keeps its path', async () => {
     const docs = await client.listDocuments(undefined, { folderId: 'folder-1', folders: ['Work / Projects'] });
     const summary = await exportDocuments({ client, destDir: dest, docs });
@@ -602,6 +608,22 @@ describe('sync against a mock tablet', () => {
       ['local:Work / Projects/..', 'local:Work / Projects'],
     ]);
     assert.deepEqual(await localLibrary(path.join(dest, 'missing')), { folders: [], docs: [] });
+  });
+
+  test('markGoneFromTablet() drops notes deleted on the tablet from localLibrary(), keeping their PDFs', async () => {
+    await syncAll({ client, destDir: dest });
+    const onTablet = ['id-0001', 'id-0002', 'id-0003', 'id-0004'];
+    assert.equal(await markGoneFromTablet(dest, onTablet), 0, 'all there: nothing written');
+
+    assert.equal(await markGoneFromTablet(dest, onTablet.filter((id) => id !== 'id-0001')), 1);
+    assert.deepEqual((await localLibrary(dest)).docs.map((d) => d.id), ['id-0002', 'id-0003', 'id-0004']);
+    assert.ok(await savedFile(dest, 'id-0001'), 'the PDF stays');
+    assert.equal(await markGoneFromTablet(dest, onTablet.filter((id) => id !== 'id-0001')), 0, 'marked once');
+
+    // Back on the tablet (e.g. restored from its trash): listed again.
+    assert.equal(await markGoneFromTablet(dest, onTablet), 1);
+    assert.equal((await localLibrary(dest)).docs.length, 4);
+    assert.equal(await markGoneFromTablet(path.join(dest, 'missing'), []), 0, 'no saved notes: nothing to do');
   });
 
   test('localLibrary() takes folders from the file path in manifests made before they were kept', async () => {

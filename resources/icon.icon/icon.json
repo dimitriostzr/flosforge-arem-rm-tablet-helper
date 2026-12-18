@@ -1,12 +1,30 @@
 {
-  "fill": {
-    "automatic-gradient": "display-p3:0.08000,0.12500,0.16500,1.00000"
-  },
+  "fill-specializations": [
+    {
+      "value": {
+        "automatic-gradient": "display-p3:0.95000,0.96500,0.97000,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "automatic-gradient": "display-p3:0.08000,0.12500,0.16500,1.00000"
+      }
+    }
+  ],
   "groups": [
     {
       "layers": [
         {
-          "image-name": "symbol.png",
+          "image-name-specializations": [
+            {
+              "value": "symbol-light.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "symbol.png"
+            }
+          ],
           "name": "symbol"
         }
       ],

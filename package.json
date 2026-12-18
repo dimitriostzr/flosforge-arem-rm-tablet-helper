@@ -1,7 +1,7 @@
 {
   "name": "flosforge-arem-buddy",
   "productName": "FlosForge ArEm Buddy",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "FlosForge ArEm Buddy: browse, read, download and upload the notes on a reMarkable tablet over USB. Free and open source. Not affiliated with reMarkable AS.",
   "main": "main.js",
   "desktopName": "flosforge-arem-buddy.desktop",
@@ -23,12 +23,12 @@
     "dist": "node scripts/dist.mjs",
     "dist:win": "node scripts/dist.mjs --win",
     "dist:linux": "node scripts/dist.mjs --linux",
-    "icons": "node scripts/make-icons.mjs",
+    "icons": "electron scripts/make-icons.mjs",
     "screenshots": "electron scripts/screenshots.js"
   },
   "devDependencies": {
-    "electron": "^44.10.0",
-    "electron-builder": "^26.15.3"
+    "electron": "^44.13.3",
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "com.flosforge.arem-buddy",
@@ -150,11 +150,17 @@
   },
   "dependencies": {
     "pdf-lib": "^1.17.1",
-    "pdfjs-dist": "^6.4.299"
+    "pdfjs-dist": "^6.5.438"
   },
   "repository": {
     "type": "git",
     "url": "https://github.com/dimitriostzr/flosforge-arem-rm-tablet-helper.git"
   },
-  "homepage": "https://flosforge.eu"
+  "homepage": "https://flosforge.eu",
+  "overrides": {
+    "tar": "^8.1.9",
+    "app-builder-lib": {
+      "semver": "^7.8.6"
+    }
+  }
 }

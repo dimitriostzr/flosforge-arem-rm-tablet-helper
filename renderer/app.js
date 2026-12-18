@@ -26,7 +26,8 @@ const prefs = {
 // Themes (src/themes.json, shared with FlosForge Radar). Main sets nativeTheme.themeSource
 // from the System / Light / Dark setting, so prefers-color-scheme already follows it here.
 
-let themes = null; // [{ id, name, description, monospace, light, dark }]
+let themes = null; // [{ id, name, group, description, monospace, light, dark }]
+let themeGroups = []; // [{ id, name, description }], in the order the Themes page lists them
 const darkQuery = matchMedia('(prefers-color-scheme: dark)');
 const THEME_VARS = {
   '--background': 'background',
@@ -56,11 +57,30 @@ function applyTheme() {
   if (theme.monospace) root.style.setProperty('--font', 'var(--mono)');
   else root.style.removeProperty('--font');
   root.dataset.theme = theme.id;
+  // Dark pages: black ink becomes the theme's text colour, white paper its background.
+  const ink = hexChannels(theme.dark.foreground);
+  const paper = hexChannels(theme.dark.background);
+  ['r', 'g', 'b'].forEach((c, i) => $(`page-dark-${c}`).setAttribute('tableValues', `${ink[i]} ${paper[i]}`));
+  const darkPages = darkQuery.matches ? current.appearance.darkPages : 'off';
+  root.classList.toggle('dark-pages-notebooks', darkPages === 'notebooks');
+  root.classList.toggle('dark-pages-all', darkPages === 'all');
+}
+
+/** #RRGGBB as three 0–1 numbers. */
+const hexChannels = (hex) => [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(4));
+
+/** Whether the reader draws this note's pages dark: the setting, unless flipped for this note. */
+function readerPagesDark() {
+  if (!reading || !darkQuery.matches || annot) return false; // annotating: on white, as the PDF will be
+  if (reading.darkPages !== undefined) return reading.darkPages;
+  const setting = current.appearance.darkPages;
+  return setting === 'all' || (setting === 'notebooks' && typeClass(reading.doc.fileType) === 'notebook');
 }
 
 darkQuery.addEventListener('change', () => {
   applyTheme();
-  if (ui.page === 'settings') renderAppearance();
+  renderAppearance();
+  renderReader();
 });
 
 let current = null; // latest state from main
@@ -76,9 +96,37 @@ let localLoadedFor = null; // save-to folder the offline library was last read f
 let local = {};
 
 const RECENT_DAYS = 30;
+
+// How the notes list looks. Settings → Library keeps the defaults; the View menu changes this
+// window until the app restarts (or its "Make default" saves them).
+const VIEW_CHOICES = {
+  layout: ['grid', 'list', 'compact'],
+  thumbSize: ['m', 's', 'l'],
+  groupBy: ['none', 'folder', 'month', 'type'],
+  subfolders: ['tiles', 'mixed', 'sections'], // a folder's subfolders: tiles above, mixed in first, or a section each
+  startView: ['all', 'favorites', 'recent', 'last'],
+  pageSize: ['all', '50', '100', '200'], // notes per page: all in one, or a page at a time
+};
+const VIEW_OPTIONS = ['layout', 'thumbSize', 'groupBy', 'subfolders', 'pageSize']; // the ones the View menu changes
+
+function loadViewDefaults() {
+  // Earlier versions remembered the layout buttons as they were clicked.
+  const saved = prefs.get('viewDefaults', null) ?? { layout: prefs.get('layout', 'grid') };
+  return Object.fromEntries(Object.entries(VIEW_CHOICES).map(([key, choices]) => [key, choices.includes(saved[key]) ? saved[key] : choices[0]]));
+}
+let viewDefaults = loadViewDefaults();
+
+/** Where the library opens: the start-up view setting, or the last place shown. */
+function startView() {
+  if (viewDefaults.startView !== 'last') return { kind: viewDefaults.startView };
+  const last = prefs.get('lastView', null);
+  if (last?.kind === 'folder' && typeof last.id === 'string') return { kind: 'folder', id: last.id };
+  return ['favorites', 'recent'].includes(last?.kind) ? { kind: last.kind } : { kind: 'all' };
+}
+
 const ui = {
   page: 'library', // library | settings | about
-  view: { kind: 'all' }, // all | favorites | recent | folder (+id)
+  view: startView(), // all | favorites | recent | folder (+id)
   search: '',
   searchInView: false, // false: search everything; true: only the current view
   type: 'any',
@@ -86,10 +134,23 @@ const ui = {
   favoritesOnly: false,
   includeSubfolders: true,
   sort: prefs.get('sort', 'modified-desc'),
-  layout: prefs.get('layout', 'grid'),
+  layout: viewDefaults.layout, // grid | list | compact (a list without pictures)
+  thumbSize: viewDefaults.thumbSize, // s | m | l, in the grid
+  groupBy: viewDefaults.groupBy, // none | folder | month | type
+  subfolders: viewDefaults.subfolders, // tiles | mixed | sections
+  pageSize: viewDefaults.pageSize, // all | 50 | 100 | 200 notes per page
+  listPage: 0, // the page shown, from 0; back to 0 when the list changes (see renderResults)
   expanded: new Set(prefs.get('expanded', [])),
+  folderFilter: '', // the sidebar's Find a folder
+  treeDensity: prefs.get('treeDensity', 'comfortable') === 'compact' ? 'compact' : 'comfortable',
+  folderNav: prefs.get('folderNav', 'tree') === 'explorer' ? 'explorer' : 'tree', // the sidebar's folders: a tree, or an explorer
+  treeLines: prefs.get('treeLines', true) !== false, // lines down from open folders in the tree
+  explorerAt: null, // the folder whose subfolders the explorer lists (null: the top level)
   railOpen: prefs.get('readerRail', true), // the reader's page strip
   selectMode: prefs.get('selectMode', 'one'), // one: click selects one note (⌘/Ctrl adds); many: clicks add
+  sidebarCollapsed: prefs.get('sidebarCollapsed', false), // folded into a strip of icons
+  settingsTab: prefs.get('settingsTab', 'tablet'), // tablet | downloads | privacy | appearance
+  settingsSubtab: prefs.get('settingsSubtab', 'general'), // Appearance: general | themes
 };
 const selected = new Set(); // doc ids, kept across views
 let shown = []; // docs currently rendered, in order
@@ -134,6 +195,7 @@ const folderLabel = (doc) => (doc.folders.length ? doc.folders.join(' / ') : 'My
 const hostOf = (address) => address.replace(/^https?:\/\//, '');
 
 const ICONS = {
+  up: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
   folder:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2h9A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>',
   notebook:
@@ -198,18 +260,33 @@ function buildIndex({ folders, docs }) {
   return { folderById, childFolders, docsIn, descendants, totals, haystack, docById: new Map(docs.map((d) => [d.id, d])) };
 }
 
-async function loadLibrary() {
+/** cached: take what a sync just listed instead of listing the tablet again. */
+let libraryListedAt = 0; // when the tablet was last listed (loadLibrary)
+
+async function loadLibrary(cached = false) {
   if (libraryLoading) return;
   libraryLoading = true;
   libraryError = null;
   render();
   const address = current?.tabletAddress;
-  const result = await api.library();
+  const result = await api.library(cached === true);
   libraryLoading = false;
   if (result.error) libraryError = result.error;
-  else setLibrary(result.library, 'tablet', address);
+  else {
+    setLibrary(result.library, 'tablet', address);
+    libraryListedAt = Date.now();
+  }
   render();
   refreshLocal();
+}
+
+/**
+ * Lists the tablet again if the list is older than `minAgeMs` and the tablet is free: notes
+ * deleted, added or renamed on the tablet show up when you come back to the window.
+ */
+function relistIfStale(minAgeMs) {
+  const free = current?.status === 'ok' && !current.job && !current.reading && !libraryLoading;
+  if (free && library && librarySource === 'tablet' && Date.now() - libraryListedAt > minAgeMs) loadLibrary();
 }
 
 /**
@@ -240,8 +317,16 @@ function setLibrary(lib, source, address) {
   index = buildIndex(library);
   // Drop selections and a folder view that no longer exist.
   for (const id of selected) if (!index.docById.has(id)) selected.delete(id);
-  if (ui.view.kind === 'folder' && !index.folderById.has(ui.view.id)) ui.view = { kind: 'all' };
+  if (ui.view.kind === 'folder' && !index.folderById.has(ui.view.id)) {
+    // The folder the app opened in may only be on the tablet: show it once the tablet's notes are in.
+    if (source === 'local' && !startFolder && ui.view.id === startView().id) startFolder = ui.view;
+    ui.view = { kind: 'all' };
+  } else if (startFolder && ui.view.kind === 'all' && index.folderById.has(startFolder.id)) {
+    ui.view = startFolder;
+  }
+  if (source === 'tablet') startFolder = null;
 }
+let startFolder = null; // see setLibrary
 
 // ---------------------------------------------------------------------------
 // Thumbnails and search text. Notes downloaded (or opened) on this computer get page 1 drawn
@@ -282,8 +367,10 @@ async function drawThumbnails() {
   try {
     await pdfViewReady();
     for (;;) {
-      const id = Object.keys(local).find((key) => needsWork(local[key]));
-      const doc = id && index?.docById.get(id);
+      // Only notes in the list shown now: one downloaded just before the list reloads waits for
+      // the next round, instead of stopping the others.
+      const id = Object.keys(local).find((key) => needsWork(local[key]) && index?.docById.has(key));
+      const doc = id && index.docById.get(id);
       if (!doc) break;
       const note = local[id];
       try {
@@ -393,7 +480,7 @@ function inView(docs, view) {
     case 'recent':
       return docs.filter((d) => (daysAgo(d) ?? Infinity) <= RECENT_DAYS);
     case 'folder': {
-      const ids = ui.includeSubfolders ? index.descendants(view.id) : new Set([view.id]);
+      const ids = folderIncludesSubfolders() ? index.descendants(view.id) : new Set([view.id]);
       return docs.filter((d) => ids.has(d.parentId));
     }
     default:
@@ -457,6 +544,8 @@ function setView(view) {
   closeReader();
   ui.page = 'library';
   ui.view = view;
+  startFolder = null;
+  prefs.set('lastView', view); // for "Open at start: last place"
   if (view.kind === 'folder') {
     // Reveal it in the tree.
     for (let f = index.folderById.get(view.id); f?.parentId; f = index.folderById.get(f.parentId)) ui.expanded.add(f.parentId);
@@ -478,7 +567,7 @@ function dropFolder(node, folder) {
 }
 
 function navItem({ icon, label, count, active, onClick, onDoubleClick, depth = 0, twisty, drop }) {
-  const button = el('button', { className: `nav-item${active ? ' active' : ''}`, attrs: { type: 'button' } });
+  const button = el('button', { className: `nav-item${active ? ' active' : ''}`, attrs: { type: 'button', title: label } }); // the title: for the folded sidebar, and long names
   if (drop) dropFolder(button, drop);
   button.style.setProperty('--depth', depth);
   if (twisty) button.append(twisty);
@@ -490,7 +579,9 @@ function navItem({ icon, label, count, active, onClick, onDoubleClick, depth = 0
   return el('li', {}, [button]);
 }
 
-const JOB_STATUS = { thumbnails: 'Getting thumbnails', upload: 'Uploading', combine: 'Combining' };
+const JOB_STATUS = { thumbnails: 'Getting thumbnails', upload: 'Uploading', combine: 'Combining', sync: 'Syncing', encrypt: 'Encrypting', decrypt: 'Decrypting' };
+// A sync that is only looking for changes stays out of the way: no strip, no busy buttons.
+const quietJob = (job) => job?.kind === 'sync' && (job.phase === 'listing' || job.stopping);
 
 const STATUS = {
   checking: { label: 'Checking…', dot: '' },
@@ -500,26 +591,50 @@ const STATUS = {
 };
 
 function renderSidebar() {
-  const { status, tabletAddress, job } = current;
+  const { status, tabletAddress } = current;
+  const job = quietJob(current.job) ? null : current.job;
   const info = STATUS[status] ?? STATUS.checking;
-  $('status-dot').className = `status-dot ${job ? 'ok' : info.dot}`;
+  const dot = job ? 'ok' : info.dot;
+  $('status-dot').className = `status-dot ${dot}`;
+  $('device-card').dataset.state = dot || 'off';
+  $('device-name').textContent = current.tabletName ?? (tabletAddress === current.defaultAddress ? 'reMarkable' : hostOf(tabletAddress));
+  $('device-name').title = hostOf(tabletAddress);
   $('status-label').textContent = job ? (JOB_STATUS[job.kind] ?? 'Downloading') : info.label;
+  const notes = library ? plural(library.docs.length, 'note') : '';
   $('status-detail').textContent = job
     ? job.phase === 'listing'
       ? 'Finding notebooks…'
-      : `${job.current} of ${job.total}`
-    : [
-        current.tabletName ?? hostOf(tabletAddress),
-        library && status === 'ok' ? plural(library.docs.length, 'note') : '',
-        library && librarySource === 'local' && status !== 'ok' ? `${plural(library.docs.length, 'note')} saved here` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ');
-  $('refresh').disabled = status !== 'ok' || Boolean(job) || libraryLoading;
-  $('refresh').title = 'Reload the notes from the tablet';
+      : `${job.current} of ${job.total}${job.name ? ` · ${job.name}` : ''}`
+    : libraryLoading
+      ? 'Reading your notes…'
+      : library && librarySource === 'local' && status !== 'ok'
+        ? `${notes} saved on this computer`
+        : library && status !== 'ok' && status !== 'checking'
+          ? `${notes} from last time`
+          : library && status === 'ok'
+          ? `${notes} on the tablet`
+          : status === 'ok' || status === 'checking'
+            ? ''
+            : 'Plug it in with USB';
+  $('status-detail').title = $('status-detail').textContent;
+  const progress = job && job.phase !== 'listing' && job.total > 0;
+  $('device-progress').hidden = !progress;
+  if (progress) $('device-progress-bar').style.width = `${Math.round((100 * job.current) / job.total)}%`;
+  $('refresh').disabled = status !== 'ok' || Boolean(job && job.kind !== 'sync') || libraryLoading;
+  $('refresh').classList.toggle('spinning', libraryLoading);
+  $('refresh').title = libraryLoading ? 'Reading your notes…' : status === 'ok' ? 'Reload the notes from the tablet' : 'Reload: needs the tablet connected';
+  $('folder-name').textContent = current.destinationDisplay.split(/[\\/]/).filter(Boolean).pop() ?? current.destinationDisplay;
   $('open-folder').title = `Open ${current.destinationDisplay}, where downloads are saved`;
   $('nav-settings').classList.toggle('active', ui.page === 'settings');
+  $('nav-settings').title = `Settings (${MOD},)`;
+  $('nav-lock').hidden = !current.lock.enabled;
+  $('nav-lock').title = `Lock FlosForge ArEm Buddy (${MOD}L)`;
   $('nav-about').classList.toggle('active', ui.page === 'about');
+  $('nav-about').setAttribute('aria-current', ui.page === 'about' ? 'page' : 'false');
+  // Folded into icons, the card's details are in a tooltip on the tablet icon.
+  document.querySelector('.device-icon').title = [$('device-name').textContent, $('status-label').textContent, $('status-detail').textContent]
+    .filter(Boolean)
+    .join(' · ');
 
   const lib = ui.page === 'library';
   const items = [
@@ -543,12 +658,38 @@ function renderSidebar() {
 
   const tree = $('nav-folders');
   tree.replaceChildren();
-  $('folders-title').hidden = !library;
+  $('folders-head').hidden = !library;
+  const compact = ui.treeDensity === 'compact';
+  const explorer = ui.folderNav === 'explorer';
+  tree.classList.toggle('compact', compact);
+  tree.classList.toggle('lines', ui.treeLines && !explorer);
+  tree.classList.toggle('explorer', explorer);
+  tree.setAttribute('role', explorer ? 'list' : 'tree');
+  for (const button of $('tree-density').querySelectorAll('button')) {
+    const on = button.dataset.density === ui.treeDensity;
+    button.setAttribute('aria-checked', String(on));
+    button.setAttribute('aria-pressed', String(on));
+  }
+  $('folder-filter-box').hidden = !library?.folders.length;
   if (!library) return;
+  // Find a folder: the folders whose name matches, at any depth, under their parents (shown
+  // open, and dimmed when they don't match themselves). The tree's own open/closed state stays.
+  const query = fold(ui.folderFilter.trim());
+  if (explorer) return renderExplorer(tree, query, lib);
+  const matches = new Set();
+  const shown = new Set();
+  if (query) {
+    for (const folder of library.folders) {
+      if (!fold(folder.name).includes(query)) continue;
+      matches.add(folder.id);
+      for (let f = folder; f; f = index.folderById.get(f.parentId)) shown.add(f.id);
+    }
+  }
   const addFolders = (parentId, depth, parentList) => {
     for (const folder of index.childFolders.get(parentId) ?? []) {
+      if (query && !shown.has(folder.id)) continue;
       const hasChildren = (index.childFolders.get(folder.id) ?? []).length > 0;
-      const open = ui.expanded.has(folder.id);
+      const open = query ? (index.childFolders.get(folder.id) ?? []).some((c) => shown.has(c.id)) : ui.expanded.has(folder.id);
       const twisty = el('span', {
         className: `twisty${hasChildren ? '' : ' none'}${open ? ' open' : ''}`,
         html: hasChildren ? ICONS.chevron : '',
@@ -584,9 +725,15 @@ function renderSidebar() {
       });
       li.setAttribute('role', 'treeitem');
       if (hasChildren) li.setAttribute('aria-expanded', String(open));
+      if (query) {
+        const button = li.firstChild;
+        if (matches.has(folder.id)) markMatch(button.querySelector('.nav-label'), folder.name, query);
+        else button.classList.add('tree-context');
+      }
       parentList.append(li);
       if (hasChildren && open) {
         const group = el('ul', { attrs: { role: 'group' } });
+        group.style.setProperty('--depth', depth); // where its tree line runs
         li.append(group);
         addFolders(folder.id, depth + 1, group);
       }
@@ -594,6 +741,119 @@ function renderSidebar() {
   };
   addFolders(null, 0, tree);
   if (!library.folders.length) tree.append(el('li', { className: 'muted nav-empty', text: 'No folders' }));
+  else if (query && !matches.size) tree.append(el('li', { className: 'muted nav-empty', text: 'No folder by that name' }));
+}
+
+/**
+ * The sidebar's folders as an explorer: one folder's subfolders at a time, under a row to go Up
+ * and a row for the folder itself. It follows the open folder: a folder with subfolders lists
+ * them; one without stays in its parent's list. Find a folder lists every match with its path.
+ */
+function renderExplorer(tree, query, lib) {
+  const activeId = lib && !globalSearch() && ui.view.kind === 'folder' ? ui.view.id : null;
+  const open = (folder) => {
+    clearSearch();
+    setView(folder ? { kind: 'folder', id: folder.id } : { kind: 'all' });
+  };
+  const childrenOf = (id) => index.childFolders.get(id) ?? [];
+
+  if (query) {
+    const found = folderMatches(query);
+    for (const folder of found) {
+      const li = navItem({
+        icon: 'folder',
+        label: folder.name,
+        count: index.totals.get(folder.id),
+        active: folder.id === activeId,
+        drop: folder,
+        onClick: () => {
+          clearFolderFilter();
+          open(folder);
+        },
+      });
+      const button = li.firstChild;
+      button.classList.add('with-path');
+      button.title = folder.path.join(' / ');
+      const label = button.querySelector('.nav-label');
+      markMatch(label, folder.name, query);
+      const name = el('span', { className: 'nav-name' }, [...label.childNodes]);
+      label.replaceChildren(name, el('span', { className: 'nav-path', text: folder.path.slice(0, -1).join(' / ') || 'My files' }));
+      tree.append(li);
+    }
+    if (!found.length) tree.append(el('li', { className: 'muted nav-empty', text: 'No folder by that name' }));
+    return;
+  }
+
+  if (ui.view.kind === 'folder' && index.folderById.has(ui.view.id)) {
+    const folder = index.folderById.get(ui.view.id);
+    ui.explorerAt = childrenOf(folder.id).length ? folder.id : folder.parentId;
+  } else if (ui.view.kind === 'all') {
+    ui.explorerAt = null;
+  }
+  if (ui.explorerAt !== null && !index.folderById.has(ui.explorerAt)) ui.explorerAt = null;
+  const here = ui.explorerAt === null ? null : index.folderById.get(ui.explorerAt);
+
+  if (here) {
+    const parent = here.parentId === null ? null : index.folderById.get(here.parentId);
+    const upName = parent?.name ?? 'My files';
+    const up = navItem({ icon: 'up', label: upName, drop: parent ?? { id: null, name: 'My files' }, onClick: () => open(parent) });
+    up.firstChild.classList.add('explorer-up');
+    up.firstChild.title = `Up to ${upName}`;
+    up.firstChild.setAttribute('aria-label', `Up to ${upName}`);
+    const self = navItem({ icon: 'folder', label: here.name, count: index.totals.get(here.id), active: here.id === activeId, drop: here, onClick: () => open(here) });
+    self.firstChild.classList.add('explorer-here');
+    self.firstChild.title = here.path.join(' / ');
+    tree.append(up, self);
+  }
+  for (const folder of childrenOf(here?.id ?? null)) {
+    const deeper = childrenOf(folder.id).length > 0;
+    const li = navItem({
+      icon: 'folder',
+      label: folder.name,
+      count: index.totals.get(folder.id),
+      active: folder.id === activeId,
+      depth: here ? 1 : 0,
+      drop: folder,
+      onClick: () => open(folder),
+    });
+    if (deeper) {
+      li.firstChild.append(el('span', { className: 'drill', html: ICONS.chevron, attrs: { 'aria-hidden': 'true' } }));
+      li.firstChild.title = `${folder.name} (has subfolders)`;
+    }
+    tree.append(li);
+  }
+  if (!library.folders.length) tree.append(el('li', { className: 'muted nav-empty', text: 'No folders' }));
+}
+
+/** Folders whose name has `query` (folded), in the tree's order: parents before their subfolders. */
+function folderMatches(query) {
+  const found = [];
+  const walk = (parentId) => {
+    for (const folder of index.childFolders.get(parentId) ?? []) {
+      if (fold(folder.name).includes(query)) found.push(folder);
+      walk(folder.id);
+    }
+  };
+  walk(null);
+  return found;
+}
+
+function clearFolderFilter() {
+  ui.folderFilter = '';
+  $('folder-filter').value = '';
+}
+
+/** Highlights where `query` (folded) is in a label's text, when folding kept its length. */
+function markMatch(label, name, query) {
+  const at = fold(name).indexOf(query);
+  if (at < 0 || fold(name).length !== name.length) return;
+  label.replaceChildren(name.slice(0, at), el('mark', { text: name.slice(at, at + query.length) }), name.slice(at + query.length));
+}
+
+/** The first folder the filter finds, in the tree's order (parents before their subfolders). */
+function firstFolderMatch() {
+  const query = fold(ui.folderFilter.trim());
+  return query && library ? (folderMatches(query)[0] ?? null) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -603,6 +863,27 @@ function viewTitle() {
   if (ui.view.kind === 'folder') return index.folderById.get(ui.view.id)?.name ?? 'Folder';
   return { all: 'All notes', favorites: 'Favorites', recent: 'Recently modified' }[ui.view.kind];
 }
+
+// Shows the breadcrumb whole if it fits, else "My files / … / parent /" (or "My files / … /"):
+// the steps nearest the top fold away first, and the "…" goes to the deepest of them.
+function fitCrumbs() {
+  const crumbs = $('page-crumbs');
+  if (crumbs.hidden) return;
+  const steps = [...crumbs.querySelectorAll('.crumb-step:not(.crumb-more)')];
+  const more = crumbs.querySelector('.crumb-more');
+  for (const step of steps) step.hidden = false;
+  more.hidden = true;
+  const folded = [];
+  for (let i = 0; i < steps.length && crumbs.scrollWidth > crumbs.clientWidth + 1; i++) {
+    steps[i].hidden = true;
+    folded.push(steps[i].dataset.name);
+    more.target = steps[i].dataset.id;
+    more.hidden = false;
+  }
+  more.querySelector('.crumb').title = folded.join(' / ');
+}
+
+new ResizeObserver(() => fitCrumbs()).observe(document.querySelector('#library-view .page-head'));
 
 function renderHead(scoped) {
   const crumbs = $('page-crumbs');
@@ -621,17 +902,26 @@ function renderHead(scoped) {
     const chain = [];
     for (let f = index.folderById.get(ui.view.id); f; f = index.folderById.get(f.parentId)) chain.unshift(f);
     const crumb = (label, onClick) => {
-      const node = el('button', { className: 'crumb', text: label, attrs: { type: 'button' } });
+      const node = el('button', { className: 'crumb', text: label, attrs: { type: 'button', title: label } });
       node.addEventListener('click', onClick);
       return node;
     };
-    crumbs.append(crumb('My files', () => setView({ kind: 'all' })));
+    const sep = () => el('span', { className: 'crumb-sep', text: '/' });
+    // The middle steps fold into "…" when the line is short of room (fitCrumbs).
+    const more = el('span', { className: 'crumb-step crumb-more', attrs: { hidden: '' } });
+    more.append(sep(), crumb('…', () => more.target && setView({ kind: 'folder', id: more.target })));
+    crumbs.append(crumb('My files', () => setView({ kind: 'all' })), more);
     for (const f of chain.slice(0, -1)) {
-      crumbs.append(el('span', { className: 'crumb-sep', text: '/' }), crumb(f.name, () => setView({ kind: 'folder', id: f.id })));
+      const step = el('span', { className: 'crumb-step' });
+      step.dataset.id = f.id;
+      step.dataset.name = f.name;
+      step.append(sep(), crumb(f.name, () => setView({ kind: 'folder', id: f.id })));
+      crumbs.append(step);
     }
+    crumbs.append(sep());
     crumbs.hidden = false;
     const hasSubfolders = (index.childFolders.get(ui.view.id) ?? []).length > 0;
-    subtitle = `${of(inView(library.docs, ui.view).length)}${!hasSubfolders ? '' : ui.includeSubfolders ? ', including subfolders' : ' directly in this folder'}`;
+    subtitle = `${of(inView(library.docs, ui.view).length)}${!hasSubfolders ? '' : folderIncludesSubfolders() ? ', including subfolders' : ' directly in this folder'}`;
   } else if (ui.view.kind === 'favorites') {
     subtitle = `${of(inView(library.docs, ui.view).length)} you starred on the tablet`;
   } else if (ui.view.kind === 'recent') {
@@ -645,6 +935,7 @@ function renderHead(scoped) {
   if (searching() && !globalSearch()) subtitle += ` · matching “${ui.search.trim()}”`;
   $('page-title').textContent = title;
   $('page-subtitle').textContent = subtitle;
+  fitCrumbs();
   document.title = `${title} – FlosForge ArEm Buddy`;
 
   // Type chips, counted over everything but the type filter.
@@ -660,7 +951,8 @@ function renderHead(scoped) {
         dot.style.background = `var(--type-${type})`;
         chip.append(dot);
       }
-      chip.append(document.createTextNode(label), el('span', { className: 'count', text: String(n) }));
+      chip.title = label;
+      chip.append(el('span', { className: 'chip-label', text: label }), el('span', { className: 'count', text: String(n) }));
       chip.addEventListener('click', () => {
         ui.type = type;
         render();
@@ -673,7 +965,8 @@ function renderHead(scoped) {
   $('favorites-count').textContent = String(scoped.filter((d) => d.favorite).length);
   $('filter-favorites').setAttribute('aria-pressed', String(ui.favoritesOnly));
   $('filter-favorites').hidden = ui.view.kind === 'favorites' && !globalSearch();
-  const subfolderToggle = inFolder && !globalSearch() && (index.childFolders.get(ui.view.id) ?? []).length > 0;
+  // Mixed in shows a folder's own notes, sections everything below it: the toggle is for tiles.
+  const subfolderToggle = inFolder && !globalSearch() && subfolderMode() === 'tiles' && (index.childFolders.get(ui.view.id) ?? []).length > 0;
   $('filter-subfolders').hidden = !subfolderToggle;
   $('filter-subfolders').textContent = ui.includeSubfolders ? 'Only this folder' : 'Include subfolders';
   $('filter-scope').hidden = !searching() || ui.view.kind === 'all';
@@ -682,46 +975,205 @@ function renderHead(scoped) {
   $('filter-modified').value = ui.modified;
   $('filter-clear').hidden = !filtersActive() && !searching();
   $('sort').value = ui.sort;
-  $('layout-grid').setAttribute('aria-pressed', String(ui.layout === 'grid'));
-  $('layout-list').setAttribute('aria-pressed', String(ui.layout === 'list'));
+  for (const layout of VIEW_CHOICES.layout) $(`layout-${layout}`).setAttribute('aria-pressed', String(ui.layout === layout));
+  renderViewMenu();
+}
+
+/** The View menu (sizes, grouping, subfolders) and Settings → Library: buttons carry data-value. */
+function renderChoices(group, value, disabled = false) {
+  for (const button of group.querySelectorAll('button[data-value]')) {
+    const on = button.dataset.value === value;
+    button.setAttribute('aria-pressed', String(on));
+    button.setAttribute('aria-checked', String(on));
+    button.disabled = disabled;
+  }
+}
+
+function renderViewMenu() {
+  const menu = $('view-menu');
+  for (const group of menu.querySelectorAll('[data-view-option]')) {
+    const key = group.dataset.viewOption;
+    renderChoices(group, ui[key], (key === 'thumbSize' && ui.layout !== 'grid') || (key === 'groupBy' && subfolderMode() === 'sections'));
+  }
+  const mode = subfolderMode();
+  $('view-size-note').textContent = ui.layout === 'grid' ? '' : 'For the grid.';
+  $('view-group-note').textContent = mode === 'sections' ? 'Here the notes are in a section per subfolder.' : '';
+  $('view-subfolders-note').textContent = mode ? '' : 'For folders and All notes.';
+  const same = VIEW_OPTIONS.every((key) => ui[key] === viewDefaults[key]);
+  $('view-make-default').disabled = same;
+  $('view-make-default').title = same ? 'These are the defaults' : 'Open the library like this from now on';
 }
 
 // ---------------------------------------------------------------------------
 // Rendering: results
 
-/** Subfolders of the open folder (top-level folders in All notes), or folders matching the search. */
-function renderFolderStrip() {
-  let folders = [];
-  let label = 'Folders';
+/**
+ * How this view shows folders: 'tiles' (a strip above the notes), 'mixed' (folders first, among
+ * the notes) or 'sections' (all notes below, a section per subfolder). Null where there are none
+ * to show: Favorites, Recently modified and searches.
+ */
+function subfolderMode() {
+  if (globalSearch() || (ui.view.kind !== 'folder' && ui.view.kind !== 'all')) return null;
+  return ui.subfolders;
+}
+
+/** Whether a folder view lists the notes in its subfolders too. */
+function folderIncludesSubfolders() {
+  const mode = subfolderMode();
+  return mode === 'sections' || (mode !== 'mixed' && ui.includeSubfolders);
+}
+
+/** The folders listed in this view (strip or folder items), and the strip's label. */
+function viewFolders() {
   if (searching()) {
     const words = terms();
-    folders = library.folders.filter((f) => words.every((w) => fold(f.path.join(' ')).includes(w)));
-    label = 'Matching folders';
-  } else if (!filtersActive() && ui.view.kind === 'folder') {
-    folders = index.childFolders.get(ui.view.id) ?? [];
-  } else if (!filtersActive() && ui.view.kind === 'all') {
-    folders = index.childFolders.get(null) ?? [];
+    return { folders: library.folders.filter((f) => words.every((w) => fold(f.path.join(' ')).includes(w))), label: 'Matching folders' };
   }
+  const mode = subfolderMode();
+  if (!mode || mode === 'sections' || filtersActive()) return { folders: [], label: '' };
+  return { folders: index.childFolders.get(ui.view.kind === 'folder' ? ui.view.id : null) ?? [], label: 'Folders' };
+}
+
+const folderMeta = (folder) => {
+  const subfolders = (index.childFolders.get(folder.id) ?? []).length;
+  return [plural(index.totals.get(folder.id), 'note'), subfolders ? plural(subfolders, 'folder') : ''].filter(Boolean).join(' · ');
+};
+
+function openFolder(folder) {
+  if (globalSearch()) clearSearch();
+  setView({ kind: 'folder', id: folder.id });
+}
+
+/** Subfolders of the open folder (top-level folders in All notes), or folders matching the search. */
+function renderFolderStrip(folders, label) {
   const strip = $('subfolders');
   strip.hidden = folders.length === 0;
   strip.replaceChildren(
     el('div', { className: 'subfolders-label', text: label }),
     ...folders.slice(0, 60).map((folder) => {
-      const count = index.totals.get(folder.id);
-      const subfolders = (index.childFolders.get(folder.id) ?? []).length;
-      const meta = [plural(count, 'note'), subfolders ? plural(subfolders, 'folder') : ''].filter(Boolean).join(' · ');
       const button = el('button', { className: 'folder-tile', attrs: { type: 'button', title: folder.path.join(' / ') } }, [
         tile('folder'),
-        el('span', { className: 'folder-tile-text' }, [el('strong', { text: folder.name }), el('span', { text: meta })]),
+        el('span', { className: 'folder-tile-text' }, [el('strong', { text: folder.name }), el('span', { text: folderMeta(folder) })]),
       ]);
       dropFolder(button, folder);
-      button.addEventListener('click', () => {
-        if (globalSearch()) clearSearch();
-        setView({ kind: 'folder', id: folder.id });
-      });
+      button.addEventListener('click', () => openFolder(folder));
       return button;
     })
   );
+}
+
+/** A folder among the notes (Mixed in): one click opens it. */
+function folderCard(folder) {
+  const node = el('article', { className: 'note folder-card', attrs: { tabindex: '0', role: 'button', title: folder.path.join(' / ') } }, [
+    el('div', { className: 'note-thumb folder-thumb' }, [tile('folder')]),
+    el('div', { className: 'note-body' }, [
+      el('div', { className: 'note-title', text: folder.name }),
+      el('div', { className: 'note-meta', text: folderMeta(folder) }),
+    ]),
+  ]);
+  return folderItem(dropFolder(node, folder), folder);
+}
+
+function folderRow(folder) {
+  const tr = el('tr', { className: 'folder-row', attrs: { tabindex: '0', role: 'button', title: folder.path.join(' / ') } }, [
+    el('td', { className: 'col-check' }),
+    el('td', {}, [el('span', { className: 'row-name' }, [tile('folder'), el('strong', { text: folder.name })])]),
+    el('td', { className: 'muted', text: folderMeta(folder) }),
+    el('td', { className: 'col-type' }, [el('span', { className: 'type-label', text: 'Folder' })]),
+    el('td', { className: 'col-date' }),
+  ]);
+  return folderItem(dropFolder(tr, folder), folder);
+}
+
+function folderItem(node, folder) {
+  node.addEventListener('click', () => openFolder(folder));
+  node.addEventListener('keydown', (event) => {
+    if (event.target === node && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      openFolder(folder);
+    }
+  });
+  return node;
+}
+
+const monthFormat = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+const GROUP_TYPE_LABEL = { notebook: 'Notebooks', pdf: 'PDFs', epub: 'EPUBs' };
+
+/**
+ * The sorted notes, in groups: [{ key, label, folder?, docs }]. One group without a label when
+ * nothing groups them. Sections per subfolder (in a folder, or All notes) beat Group by.
+ */
+function groupDocs(docs) {
+  const groups = new Map();
+  const add = (key, make, doc) => (groups.get(key) ?? groups.set(key, { key, ...make(), docs: [] }).get(key)).docs.push(doc);
+
+  if (subfolderMode() === 'sections') {
+    const rootId = ui.view.kind === 'folder' ? ui.view.id : null;
+    // The subfolder of the open folder that a note is in (or below), or the open folder itself.
+    const sectionOf = (folderId) => {
+      let f = index.folderById.get(folderId);
+      while (f && f.parentId !== rootId) f = index.folderById.get(f.parentId);
+      return f ?? null;
+    };
+    const order = [rootId, ...(index.childFolders.get(rootId) ?? []).map((f) => f.id)];
+    for (const doc of docs) {
+      const folder = doc.parentId === rootId ? null : sectionOf(doc.parentId);
+      add(
+        folder?.id ?? rootId,
+        () =>
+          folder
+            ? { label: folder.name, folder, detail: folderMeta(folder) }
+            : { label: rootId ? `In ${index.folderById.get(rootId).name}` : 'Not in a folder' },
+        doc
+      );
+    }
+    return order.filter((key) => groups.has(key)).map((key) => groups.get(key));
+  }
+
+  switch (ui.groupBy) {
+    case 'folder':
+      for (const doc of docs) {
+        const folder = index.folderById.get(doc.parentId);
+        add(doc.parentId ?? null, () => ({ label: folder ? folder.path.join(' / ') : 'My files', folder }), doc);
+      }
+      return [...groups.values()].sort((a, b) => (a.key === null) - (b.key === null) || collator.compare(a.label, b.label));
+    case 'month': {
+      for (const doc of docs) {
+        const t = timeOf(doc);
+        const date = t === null ? null : new Date(t);
+        const key = date ? date.getFullYear() * 12 + date.getMonth() : -1;
+        add(key, () => ({ label: date ? monthFormat.format(date) : 'No date' }), doc);
+      }
+      const oldestFirst = ui.sort === 'modified-asc';
+      return [...groups.values()].sort((a, b) => (a.key === -1) - (b.key === -1) || (oldestFirst ? a.key - b.key : b.key - a.key));
+    }
+    case 'type': {
+      for (const doc of docs) add(doc.fileType, () => ({ label: GROUP_TYPE_LABEL[doc.fileType] ?? doc.fileType.toUpperCase() }), doc);
+      const rank = (key) => (KNOWN_TYPES.includes(key) ? KNOWN_TYPES.indexOf(key) : KNOWN_TYPES.length);
+      return [...groups.values()].sort((a, b) => rank(a.key) - rank(b.key) || collator.compare(a.label, b.label));
+    }
+    default:
+      return docs.length ? [{ key: 'all', label: null, docs }] : [];
+  }
+}
+
+/** A group's heading; a section per subfolder opens its folder. */
+function groupHead(group, tag, total = group.docs.length) {
+  const count = el('span', { className: 'group-count', text: plural(total, 'note') });
+  let title;
+  if (group.folder && subfolderMode() === 'sections') {
+    title = el('button', { className: 'group-title link-like', attrs: { type: 'button', title: `Open ${group.folder.path.join(' / ')}` } }, [
+      tile('folder'),
+      el('span', { text: group.label }),
+    ]);
+    title.addEventListener('click', () => openFolder(group.folder));
+    dropFolder(title, group.folder);
+  } else {
+    title = el('span', { className: 'group-title' }, [el('span', { text: group.label })]);
+  }
+  const head = el('div', { className: 'group-head' }, [title, count]);
+  if (tag === 'tr') return el('tr', { className: 'group-row' }, [el('td', { attrs: { colspan: '5' } }, [head])]);
+  return head;
 }
 
 function toggleSelection(doc, event) {
@@ -770,7 +1222,7 @@ function card(doc) {
   const type = typeClass(doc.fileType);
   const info = local[doc.id];
   const picture = info?.thumb
-    ? el('img', { className: 'note-image', attrs: { src: info.thumb, alt: '', decoding: 'async', draggable: 'false' } })
+    ? el('img', { className: 'note-image', attrs: { src: info.thumb, alt: '', decoding: 'async', draggable: 'false', 'data-type': type } })
     : tile(doc.fileType);
   const thumb = el('div', { className: `note-thumb${info?.thumb ? ' has-image' : ''}` }, [
     picture,
@@ -850,19 +1302,68 @@ function renderSelectToggle() {
   const picked = shown.filter((d) => selected.has(d.id)).length;
   const all = shown.length > 0 && picked === shown.length;
   $('select-toggle-label').textContent = all ? 'Deselect all' : 'Select all';
+  $('select-toggle').title = $('select-toggle-label').textContent;
   $('select-toggle-box').className = `check-box${all ? ' checked' : picked ? ' mixed' : ''}`;
   $('select-toggle').disabled = shown.length === 0;
   $('select-toggle').title = all ? `Deselect the ${plural(shown.length, 'note')} shown` : `Select the ${plural(shown.length, 'note')} shown (\u2318A)`;
 }
 
+let lastListKey = null; // what the list showed, to know when it changed (back to page 1)
+
+/** Previous (-1) or Next (1) page of notes. */
+function turnPage(step) {
+  ui.listPage += step;
+  renderResults();
+  $('results').scrollTop = 0;
+}
+
 function renderResults() {
   renderSelectToggle();
   renderSelectMode();
+  const { folders, label } = viewFolders();
+  const mixed = subfolderMode() === 'mixed' && !searching();
+  renderFolderStrip(mixed ? [] : folders, label);
+  // A page at a time, if Notes per page says so. A different list starts on its first page.
+  const size = ui.pageSize === 'all' ? Infinity : Number(ui.pageSize);
+  const pages = Math.max(1, Math.ceil(shown.length / size));
+  const listKey = JSON.stringify([ui.view, ui.search, ui.searchInView, ui.type, ui.modified, ui.favoritesOnly, ui.includeSubfolders, ui.sort, ui.groupBy, ui.subfolders, ui.pageSize]);
+  if (listKey !== lastListKey) ui.listPage = 0;
+  lastListKey = listKey;
+  ui.listPage = Math.min(Math.max(0, ui.listPage), pages - 1);
+  const onPage = pages > 1 ? shown.slice(ui.listPage * size, (ui.listPage + 1) * size) : shown;
+  const items = mixed && ui.listPage === 0 ? folders.slice(0, 200) : [];
+  const groups = groupDocs(onPage);
+  // A group split over pages still says how many notes it has in all.
+  const groupTotals = pages > 1 ? new Map(groupDocs(shown).map((g) => [g.key, g.docs.length])) : null;
   const grid = ui.layout === 'grid';
-  $('grid').hidden = !grid || shown.length === 0;
-  $('table-wrap').hidden = grid || shown.length === 0;
-  if (grid) $('grid').replaceChildren(...shown.map(card));
-  else $('rows').replaceChildren(...shown.map(row));
+  const any = shown.length > 0 || items.length > 0;
+  $('grid').hidden = !grid || !any;
+  $('grid').dataset.size = ui.thumbSize;
+  $('table-wrap').hidden = grid || !any;
+  $('table-wrap').classList.toggle('compact', ui.layout === 'compact');
+  const nodes = [];
+  if (grid) {
+    nodes.push(...items.map(folderCard));
+    for (const group of groups) {
+      if (group.label !== null) nodes.push(groupHead(group, 'div', groupTotals?.get(group.key)));
+      nodes.push(...group.docs.map(card));
+    }
+    $('grid').replaceChildren(...nodes);
+  } else {
+    nodes.push(...items.map(folderRow));
+    for (const group of groups) {
+      if (group.label !== null) nodes.push(groupHead(group, 'tr', groupTotals?.get(group.key)));
+      nodes.push(...group.docs.map(row));
+    }
+    $('rows').replaceChildren(...nodes);
+  }
+  $('pager').hidden = pages <= 1;
+  if (pages > 1) {
+    const first = ui.listPage * size + 1;
+    $('pager-text').textContent = `Page ${ui.listPage + 1} of ${pages} · ${first}–${Math.min(shown.length, first + size - 1)} of ${plural(shown.length, 'note')}`;
+    $('pager-prev').disabled = ui.listPage === 0;
+    $('pager-next').disabled = ui.listPage === pages - 1;
+  }
   const all = shown.length > 0 && shown.every((d) => selected.has(d.id));
   $('select-all').checked = all;
   $('select-all').indeterminate = !all && shown.some((d) => selected.has(d.id));
@@ -874,7 +1375,7 @@ function renderResults() {
       ? 'No notes match your search and filters.'
       : ui.view.kind === 'favorites'
         ? 'No favorites yet. Star notes on your tablet and they’ll show up here.'
-        : ui.view.kind === 'folder' && !$('subfolders').hidden
+        : ui.view.kind === 'folder' && (!$('subfolders').hidden || items.length)
           ? 'No notes directly in this folder.'
           : 'No notes here.';
     $('empty-action').hidden = !narrowed;
@@ -900,9 +1401,9 @@ function renderLibrary() {
     return;
   }
   const scoped = scopedDocs();
-  shown = sortDocs(ui.type === 'any' ? scoped : scoped.filter((d) => d.fileType === ui.type));
+  // In the order they appear, group by group, so Shift-click ranges follow the screen.
+  shown = groupDocs(sortDocs(ui.type === 'any' ? scoped : scoped.filter((d) => d.fileType === ui.type))).flatMap((g) => g.docs);
   renderHead(scoped);
-  renderFolderStrip();
   renderResults();
 }
 
@@ -953,7 +1454,87 @@ function setAddressStatus(text, kind = '') {
   $('address-status').textContent = text;
 }
 
+// Settings tabs: each card says which tab it's on (data-tab); the others are hidden.
+// Appearance has sub-tabs too (data-subtab on its cards).
+const SETTINGS_TABS = ['tablet', 'downloads', 'privacy', 'appearance'];
+const SETTINGS_SUBTABS = { appearance: ['general', 'themes'] };
+
+function renderSettingsTabs() {
+  if (ui.settingsTab === 'library') [ui.settingsTab, ui.settingsSubtab] = ['appearance', 'general']; // where the notes list went
+  if (!SETTINGS_TABS.includes(ui.settingsTab)) ui.settingsTab = 'tablet';
+  const subtabs = SETTINGS_SUBTABS[ui.settingsTab] ?? [];
+  if (subtabs.length && !subtabs.includes(ui.settingsSubtab)) ui.settingsSubtab = subtabs[0];
+  for (const tab of $('settings-tabs').querySelectorAll('[role="tab"]')) {
+    const on = tab.dataset.tab === ui.settingsTab;
+    tab.setAttribute('aria-selected', String(on));
+    tab.tabIndex = on ? 0 : -1;
+  }
+  $('settings-subtabs').hidden = !subtabs.length;
+  for (const tab of $('settings-subtabs').querySelectorAll('[role="tab"]')) {
+    const on = tab.dataset.subtab === ui.settingsSubtab;
+    tab.setAttribute('aria-selected', String(on));
+    tab.tabIndex = on ? 0 : -1;
+  }
+  let shown = 0;
+  for (const card of $('settings-body').querySelectorAll('.settings-card')) {
+    card.hidden = card.dataset.tab !== ui.settingsTab || (card.dataset.subtab !== undefined && card.dataset.subtab !== ui.settingsSubtab);
+    if (!card.hidden) shown++;
+  }
+  $('settings-body').dataset.cards = String(shown); // one card: it takes the whole width
+  $('settings-body').setAttribute('aria-labelledby', subtabs.length ? `settings-subtab-${ui.settingsSubtab}` : `settings-tab-${ui.settingsTab}`);
+}
+
+/** Opens Settings, on `tab` (and its `subtab`) if given; otherwise where it was last. */
+function openSettings(tab, subtab) {
+  closeReader();
+  if (tab === 'library') [tab, subtab] = ['appearance', 'general'];
+  if ((tab && tab !== ui.settingsTab) || (subtab && subtab !== ui.settingsSubtab)) {
+    if (tab) ui.settingsTab = tab;
+    if (subtab) ui.settingsSubtab = subtab;
+    prefs.set('settingsTab', ui.settingsTab);
+    prefs.set('settingsSubtab', ui.settingsSubtab);
+    $('settings-body').scrollTop = 0;
+  }
+  ui.page = 'settings';
+  render();
+}
+
+$('settings-tabs').addEventListener('click', (event) => {
+  const tab = event.target.closest('[role="tab"]');
+  if (tab) openSettings(tab.dataset.tab);
+});
+$('settings-subtabs').addEventListener('click', (event) => {
+  const tab = event.target.closest('[role="tab"]');
+  if (tab) openSettings(ui.settingsTab, tab.dataset.subtab);
+});
+$('settings-subtabs').addEventListener('keydown', (event) => {
+  const list = SETTINGS_SUBTABS[ui.settingsTab] ?? [];
+  const at = list.indexOf(ui.settingsSubtab);
+  const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: list.length - 1 }[event.key];
+  if (next === undefined || !list.length) return;
+  event.preventDefault();
+  openSettings(ui.settingsTab, list[(next + list.length) % list.length]);
+  $(`settings-subtab-${ui.settingsSubtab}`).focus();
+});
+// Arrow keys (and Home / End) move between the tabs, as in a tab list.
+$('settings-tabs').addEventListener('keydown', (event) => {
+  const at = SETTINGS_TABS.indexOf(ui.settingsTab);
+  const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: SETTINGS_TABS.length - 1 }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  openSettings(SETTINGS_TABS[(next + SETTINGS_TABS.length) % SETTINGS_TABS.length]);
+  $(`settings-tab-${ui.settingsTab}`).focus();
+});
+
 function renderSettings() {
+  renderSettingsTabs();
+  for (const group of $('library-defaults').querySelectorAll('[data-view-default]')) renderChoices(group, viewDefaults[group.dataset.viewDefault]);
+  for (const group of $('sidebar-settings').querySelectorAll('[data-sidebar-setting]')) renderChoices(group, ui[group.dataset.sidebarSetting]);
+  $('tree-lines').checked = ui.treeLines;
+  $('tree-lines').disabled = ui.folderNav !== 'tree';
+  $('tree-lines-row').classList.toggle('disabled', ui.folderNav !== 'tree');
+  $('tree-lines-note').textContent =
+    ui.folderNav === 'tree' ? 'A line down from each open folder to its last subfolder, to follow the levels.' : 'For the tree: the explorer shows one level at a time.';
   const state = current;
   if (settingsAddressShown !== state.tabletAddress) {
     $('address').value = state.tabletAddress;
@@ -969,19 +1550,23 @@ function renderSettings() {
   $('rmdoc-backups').checked = state.rmdocBackups;
   $('keep-versions').checked = state.keepVersions;
   $('auto-download').checked = state.autoDownload;
+  renderAutoSync();
 
   // Changing the address or folder mid-download would split one run across two targets.
-  const busy = Boolean(state.job);
+  // (A sync steps aside for these.)
+  const busy = Boolean(state.job) && state.job.kind !== 'sync';
   const atDefault = state.isDefaultAddress && $('address').value.trim() === state.defaultAddress;
   $('save').disabled = busy;
   $('choose-destination').disabled = busy;
-  for (const id of ['skip-unchanged', 'rmdoc-backups', 'keep-versions', 'auto-download']) $(id).disabled = busy;
+  for (const id of ['skip-unchanged', 'rmdoc-backups', 'keep-versions', 'auto-download', 'auto-sync', 'auto-sync-minutes']) $(id).disabled = busy;
   $('reset').disabled = busy || atDefault;
   $('save-log').disabled = !canDownload();
   $('save-log').title = canDownload() ? 'Save the tablet log to a file' : 'Needs the tablet connected, and no download running';
   renderTablets();
   $('busy-note').textContent = busy ? 'A download is running: changes are paused until it finishes.' : '';
   $('busy-note').hidden = !busy;
+  renderVaultSettings();
+  renderLockSettings();
   renderAppearance();
 }
 
@@ -1018,56 +1603,109 @@ function setTabletStatus(text, kind = '') {
   $('tablet-status').textContent = text;
 }
 
+// ---------------------------------------------------------------------------
+// Appearance (in Settings): the mode, and every theme by group, each in light and dark.
+
+/** The --t-* colours a miniature or a card is drawn with. */
+function paletteVars(node, p) {
+  for (const [name, value] of Object.entries({
+    '--t-bg': p.background,
+    '--t-surface': p.surface,
+    '--t-alt': p.surfaceAlt,
+    '--t-fg': p.foreground,
+    '--t-muted': p.muted,
+    '--t-border': p.border,
+    '--t-primary': p.primary,
+    '--t-on-primary': p.onPrimary,
+    '--t-sidebar': p.sidebar,
+  })) {
+    node.style.setProperty(name, value);
+  }
+}
+
+/** A miniature of the app in one palette: sidebar, title, three notes and a button. */
+function themeMiniature(p, label, inUse) {
+  const mini = el('span', { className: `theme-mini${inUse ? ' in-use' : ''}`, attrs: { 'aria-hidden': 'true' } }, [
+    el('span', { className: 'tm-sidebar' }, [el('i', { className: 'tm-accent' }), el('i'), el('i'), el('i')]),
+    el('span', { className: 'tm-main' }, [
+      el('i', { className: 'tm-title' }),
+      el('span', { className: 'tm-notes' }, [el('i'), el('i'), el('i')]),
+      el('span', { className: 'tm-foot' }, [el('span', { className: 'tm-caption', text: label }), el('i', { className: 'tm-button' })]),
+    ]),
+  ]);
+  paletteVars(mini, p);
+  return mini;
+}
+
+let themesShown = ''; // what the theme cards were last drawn for, so state updates don't redraw them
+
 function renderAppearance() {
-  if (!themes) return;
+  if (!themes || !current) return;
   const { mode, theme: selectedId } = current.appearance;
-  for (const button of $('mode-group').querySelectorAll('button')) {
+  for (const button of document.querySelectorAll('.mode-group button')) {
     const on = button.dataset.mode === mode;
     button.setAttribute('aria-pressed', String(on));
     button.setAttribute('aria-checked', String(on));
   }
+  for (const button of $('dark-pages-group').querySelectorAll('button')) {
+    const on = button.dataset.darkPages === current.appearance.darkPages;
+    button.setAttribute('aria-pressed', String(on));
+    button.setAttribute('aria-checked', String(on));
+  }
   const dark = darkQuery.matches;
-  $('theme-grid').replaceChildren(
-    ...themes.map((theme) => {
-      const p = dark ? theme.dark : theme.light;
-      const selected = theme.id === selectedId;
-      const card = el('button', {
-        className: `theme-card${selected ? ' selected' : ''}`,
-        attrs: { type: 'button', role: 'radio', 'aria-checked': String(selected), title: theme.description },
-      });
-      // A miniature of the app in this theme: sidebar, a card, a highlighted dot.
-      for (const [name, value] of Object.entries({
-        '--t-bg': p.background,
-        '--t-surface': p.surface,
-        '--t-alt': p.surfaceAlt,
-        '--t-fg': p.foreground,
-        '--t-muted': p.muted,
-        '--t-border': p.border,
-        '--t-primary': p.primary,
-        '--t-sidebar': p.sidebar,
-      })) {
-        card.style.setProperty(name, value);
-      }
-      const preview = el('span', { className: 'theme-preview', attrs: { 'aria-hidden': 'true' } }, [
-        el('span', { className: 'tp-sidebar' }, [el('i', { className: 'tp-accent' }), el('i'), el('i')]),
-        el('span', { className: 'tp-panel' }, [el('i', { className: 'tp-text' }), el('i')]),
-        el('span', { className: 'tp-dot' }, [el('i')]),
-      ]);
-      const label = el('span', { className: 'theme-label' }, [
-        el('strong', { text: theme.name }),
-        el('span', { text: theme.description }),
-      ]);
-      if (theme.monospace) label.firstChild.classList.add('mono');
-      card.append(preview, label);
-      if (selected) card.append(el('span', { className: 'theme-check', text: '\u2713', attrs: { 'aria-hidden': 'true' } }));
-      card.addEventListener('click', () => api.setAppearance({ theme: theme.id }));
-      return card;
-    })
+  const key = `${mode}|${selectedId}|${dark}|${themes.length}`;
+  if (key === themesShown) return;
+  themesShown = key;
+  const hadFocus = $('theme-groups').contains(document.activeElement);
+  const modeText = mode === 'system' ? `your computer is in ${dark ? 'dark' : 'light'} mode` : `the app is set to ${mode}`;
+  $('appearance-subtitle').textContent = `Light or dark, and ${themes.length} colour themes. Each card shows a theme in light and dark; you see the ${dark ? 'dark' : 'light'} one, as ${modeText}.`;
+  const groups = [...themeGroups];
+  for (const t of themes) if (!groups.some((g) => g.id === t.group)) groups.push({ id: t.group, name: 'More', description: '' });
+  $('theme-groups').replaceChildren(
+      ...groups.map((group) =>
+        el('section', { className: 'theme-group' }, [
+          el('div', { className: 'theme-group-head' }, [el('h3', { text: group.name }), el('p', { className: 'muted', text: group.description })]),
+          el('div', { className: 'theme-grid' },
+            themes.filter((t) => t.group === group.id).map((t) => {
+              const selected = t.id === selectedId;
+              const card = el('button', {
+                className: `theme-card${selected ? ' selected' : ''}`,
+                attrs: { type: 'button', role: 'radio', 'aria-checked': String(selected), tabindex: selected ? '0' : '-1', 'data-theme': t.id, title: t.description },
+              });
+              paletteVars(card, dark ? t.dark : t.light);
+              const name = el('strong', { text: t.name });
+              if (t.monospace) name.classList.add('mono');
+              card.append(
+                el('span', { className: 'theme-minis' }, [themeMiniature(t.light, 'Light', !dark), themeMiniature(t.dark, 'Dark', dark)]),
+                el('span', { className: 'theme-label' }, [name, el('span', { text: t.description })])
+              );
+              if (selected) card.append(el('span', { className: 'theme-check', text: '✓', attrs: { 'aria-hidden': 'true' } }));
+              card.addEventListener('click', () => api.setAppearance({ theme: t.id }));
+              return card;
+            })
+          ),
+        ])
+      )
   );
+  if (hadFocus) $('theme-groups').querySelector('.theme-card.selected')?.focus();
 }
 
-for (const button of $('mode-group').querySelectorAll('button')) {
+// The theme cards are one radio group: arrow keys move to the next or previous theme and pick it.
+$('theme-groups').addEventListener('keydown', (event) => {
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+  if (!step || !event.target.classList?.contains('theme-card')) return;
+  event.preventDefault();
+  const cards = [...$('theme-groups').querySelectorAll('.theme-card')];
+  const next = cards[(cards.indexOf(event.target) + step + cards.length) % cards.length];
+  next.focus();
+  api.setAppearance({ theme: next.dataset.theme });
+});
+
+for (const button of document.querySelectorAll('.mode-group button')) {
   button.addEventListener('click', () => api.setAppearance({ mode: button.dataset.mode }));
+}
+for (const button of $('dark-pages-group').querySelectorAll('button')) {
+  button.addEventListener('click', () => api.setAppearance({ darkPages: button.dataset.darkPages }));
 }
 
 $('address').addEventListener('input', () => {
@@ -1108,6 +1746,7 @@ for (const [id, flag] of [
   ['rmdoc-backups', 'rmdocBackups'],
   ['keep-versions', 'keepVersions'],
   ['auto-download', 'autoDownload'],
+  ['auto-sync', 'autoSync'],
 ]) {
   $(id).addEventListener('change', () => api.setFlag(flag, $(id).checked));
 }
@@ -1138,9 +1777,462 @@ function setLogStatus(text, kind = '') {
 }
 
 // ---------------------------------------------------------------------------
+// Keep in sync, encryption and app lock (Settings), and the lock and password screens
+
+const MOD = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl+';
+for (const node of document.querySelectorAll('.mod-key')) node.textContent = MOD;
+
+function minutesLabel(minutes) {
+  return minutes === 60 ? '1 hour' : plural(minutes, 'minute');
+}
+
+function renderAutoSync() {
+  const select = $('auto-sync-minutes');
+  if (select.options.length !== current.syncMinutesChoices.length) {
+    select.replaceChildren(...current.syncMinutesChoices.map((m) => el('option', { text: minutesLabel(m), attrs: { value: String(m) } })));
+  }
+  select.value = String(current.autoSyncMinutes);
+  $('auto-sync').checked = current.autoSync;
+  $('auto-sync-options').hidden = !current.autoSync;
+  const last = current.lastSyncAt;
+  const ago = last ? Math.round((Date.now() - last) / 60000) : null;
+  $('auto-sync-last').textContent =
+    ago === null ? 'New and changed notes are downloaded to the save-to folder.' : ago < 1 ? 'Last checked just now.' : `Last checked ${relative.format(-ago, 'minute')}.`;
+}
+$('auto-sync-minutes').addEventListener('change', () => api.setSyncMinutes(Number($('auto-sync-minutes').value)));
+
+function setFormStatus(id, text, kind = '') {
+  $(id).className = `form-status ${kind}`;
+  $(id).textContent = text;
+}
+
+function renderVaultSettings() {
+  const v = current.vault;
+  const job = current.job;
+  const converting = job && (job.kind === 'encrypt' || job.kind === 'decrypt');
+  const busy = jobRunning();
+  let label;
+  let dot = '';
+  let detail;
+  if (v.error) {
+    [label, dot, detail] = ['Unreadable', 'warn', `The encryption settings in the save-to folder can’t be read: ${v.error}.`];
+  } else if (!v.enabled) {
+    [label, detail] = ['Off', `Notes in ${current.destinationDisplay} are saved as normal PDFs.`];
+  } else if (converting) {
+    const what = job.kind === 'encrypt' ? 'Encrypting' : 'Decrypting';
+    [label, dot, detail] = [what, 'ok', job.total ? `${what} ${job.current} of ${job.total}…` : `${what}…`];
+  } else if (!v.unlocked) {
+    [label, dot, detail] = ['Locked', 'warn', 'Enter the password to read and save notes.'];
+  } else if (v.status !== 'ready') {
+    [label, dot, detail] = ['Unfinished', 'warn', `${v.status === 'encrypting' ? 'Encrypting' : 'Decrypting'} the folder didn’t finish. Close any app using its files, then try again.`];
+  } else {
+    label = 'On';
+    dot = 'ok';
+    detail =
+      v.names === 'hidden'
+        ? `Notes in ${current.destinationDisplay} are encrypted, and so are their names: the folder only holds files with meaningless names. Browse them here.`
+        : `Notes in ${current.destinationDisplay} are encrypted (.arem files); folder and note names stay readable.`;
+    detail += ' Thumbnails and search text are encrypted too.';
+  }
+  $('vault-dot').className = `status-dot ${dot}`;
+  $('vault-status-text').textContent = label;
+  $('vault-detail').textContent = detail;
+  $('vault-actions-off').hidden = v.enabled;
+  $('vault-actions-on').hidden = !v.enabled || converting;
+  $('vault-enable').disabled = busy;
+  $('vault-change').hidden = Boolean(v.error);
+  $('vault-retry').hidden = !(v.error || (v.unlocked && v.status !== 'ready'));
+  $('vault-disable').hidden = Boolean(v.error) || v.status === 'decrypting';
+  for (const id of ['vault-change', 'vault-retry', 'vault-disable']) $(id).disabled = busy;
+  $('vault-remember-row').hidden = !v.enabled || !v.unlocked || !v.canRemember;
+  $('vault-remember').checked = v.remembered;
+  // "Encrypting…" / "Decrypting…" notes go once it's done (the result strip says how it went).
+  if (!converting && $('vault-form-status').dataset.progress) {
+    delete $('vault-form-status').dataset.progress;
+    setFormStatus('vault-form-status', '');
+  }
+}
+
+function renderLockSettings() {
+  const lock = current.lock;
+  $('lock-enabled').checked = lock.enabled;
+  $('lock-options').hidden = !lock.enabled;
+  $('lock-touchid-row').hidden = !lock.touchIdAvailable;
+  $('lock-touchid').checked = lock.touchId;
+  $('lock-idle').value = String(lock.idleMinutes);
+  $('lock-sleep').checked = lock.onSleep;
+}
+
+// A small form in #dialog. fields: [{ id, type: 'password' | 'text' | 'textarea' | 'choice' | 'check',
+// label, hint, options: [{ value, label, hint }], value, disabled, autocomplete, required }]. onSubmit(values) resolves
+// to an error message to show (the dialog stays open), or nothing to close it.
+let dialogDone = null;
+
+function openDialog({ title, intro, fields, confirm, onSubmit }) {
+  closeDialog();
+  $('dialog-title').textContent = title;
+  $('dialog-ok').textContent = confirm;
+  $('dialog-ok').disabled = false;
+  $('dialog-cancel').disabled = false;
+  setFormStatus('dialog-error', '', 'error');
+  const body = $('dialog-body');
+  body.replaceChildren();
+  for (const text of [].concat(intro ?? [])) body.append(el('p', { className: 'muted', text }));
+  for (const field of fields) {
+    if (field.type === 'password' || field.type === 'text' || field.type === 'textarea') {
+      const input =
+        field.type === 'textarea'
+          ? el('textarea', { attrs: { id: `f-${field.id}`, rows: '5' } })
+          : el('input', { attrs: { type: field.type, id: `f-${field.id}`, autocomplete: field.autocomplete ?? 'off', spellcheck: 'false' } });
+      if (field.value !== undefined) input.value = field.value;
+      const label = el('label', { className: 'field' }, [el('span', { text: field.label }), input]);
+      if (field.hint) label.append(el('span', { className: 'muted hint', text: field.hint }));
+      body.append(label);
+    } else if (field.type === 'choice') {
+      const group = el('div', { className: 'field', attrs: { role: 'radiogroup', 'aria-label': field.label } }, [el('span', { text: field.label })]);
+      for (const option of field.options) {
+        const radio = el('input', { attrs: { type: 'radio', name: `f-${field.id}`, value: option.value } });
+        radio.checked = option.value === field.value;
+        group.append(el('label', { className: 'choice' }, [radio, el('span', {}, [el('strong', { text: option.label }), el('span', { className: 'muted hint', text: option.hint })])]));
+      }
+      body.append(group);
+    } else if (field.type === 'check') {
+      const box = el('input', { attrs: { type: 'checkbox', id: `f-${field.id}` } });
+      box.checked = Boolean(field.value);
+      box.disabled = Boolean(field.disabled);
+      body.append(el('label', { className: `check-row${field.disabled ? ' disabled' : ''}` }, [box, el('span', { text: field.label })]));
+    }
+  }
+  const values = () =>
+    Object.fromEntries(
+      fields.map((f) => [
+        f.id,
+        f.type === 'choice' ? body.querySelector(`input[name="f-${f.id}"]:checked`)?.value ?? null : f.type === 'check' ? $(`f-${f.id}`).checked : $(`f-${f.id}`).value,
+      ])
+    );
+  $('dialog').hidden = false;
+  const first = body.querySelector('input:not([type="radio"]):not(:disabled), textarea');
+  first?.focus();
+  if (first?.type === 'text') first.select();
+  return new Promise((resolve) => {
+    dialogDone = async (submitted) => {
+      if (!submitted) return finish(false);
+      $('dialog-ok').disabled = true;
+      $('dialog-cancel').disabled = true;
+      setFormStatus('dialog-error', '', 'error');
+      const previous = $('dialog-ok').textContent;
+      $('dialog-ok').textContent = 'Working…';
+      try {
+        const error = await onSubmit(values());
+        if (error) return setFormStatus('dialog-error', error, 'error');
+        finish(true);
+      } finally {
+        $('dialog-ok').textContent = previous;
+        $('dialog-ok').disabled = false;
+        $('dialog-cancel').disabled = false;
+      }
+    };
+    function finish(ok) {
+      dialogDone = null;
+      $('dialog').hidden = true;
+      for (const input of body.querySelectorAll('input[type="password"]')) input.value = '';
+      resolve(ok);
+    }
+  });
+}
+
+function closeDialog() {
+  dialogDone?.(false);
+}
+
+$('dialog-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  dialogDone?.(true);
+});
+$('dialog-cancel').addEventListener('click', () => dialogDone?.(false));
+
+/** Checks a new password (or passcode) and its repeat; returns the problem, if any. */
+function newSecretProblem(secret, repeat, min, word) {
+  if ([...(secret ?? '')].length < min) return `Use at least ${min} characters for the ${word}.`;
+  if (secret !== repeat) return `The two ${word}s are different.`;
+  return null;
+}
+
+// ---- Encryption
+
+$('vault-enable').addEventListener('click', async () => {
+  const v = current.vault;
+  const done = await openDialog({
+    title: 'Encrypt the notes folder',
+    intro: [
+      `Every note ArEm has saved in ${current.destinationDisplay} is encrypted now, and every download after it. Files of your own in the folder are left as they are, and nothing changes on the tablet.`,
+      'The password is the only key. If you forget it, these notes can’t be recovered.',
+    ],
+    confirm: 'Encrypt',
+    fields: [
+      { id: 'password', type: 'password', label: 'Password', autocomplete: 'new-password', hint: `At least ${v.minPassword} characters. A long passphrase is best.` },
+      { id: 'repeat', type: 'password', label: 'Password again', autocomplete: 'new-password' },
+      {
+        id: 'names',
+        type: 'choice',
+        label: 'Names',
+        value: 'hidden',
+        options: [
+          { value: 'hidden', label: 'Hide names too', hint: 'The folder only holds files with meaningless names: nobody can see what your notes are called. Browse them in ArEm.' },
+          { value: 'visible', label: 'Keep names readable', hint: 'Folders and file names stay (e.g. Work/Sketches.pdf.arem), so you can find a note by hand. Anyone who can see the folder sees the titles.' },
+        ],
+      },
+      ...(v.canRemember ? [{ id: 'remember', type: 'check', label: 'Remember the password on this computer (system keychain)', value: false }] : []),
+      { id: 'understood', type: 'check', label: 'I understand that if I forget this password, my notes in this folder can’t be recovered.' },
+    ],
+    onSubmit: async ({ password, repeat, names, remember, understood }) => {
+      const problem = newSecretProblem(password, repeat, v.minPassword, 'password');
+      if (problem) return problem;
+      if (!understood) return 'Tick the box to confirm you understand there’s no recovery.';
+      const result = await api.vaultEnable(password, names, remember === true);
+      return result?.error;
+    },
+  });
+  if (done) {
+    setFormStatus('vault-form-status', 'Encrypting the notes folder. You can keep using the app.', 'ok');
+    $('vault-form-status').dataset.progress = '1';
+  }
+});
+
+$('vault-change').addEventListener('click', async () => {
+  const v = current.vault;
+  const done = await openDialog({
+    title: 'Change the encryption password',
+    intro: 'The notes aren’t re-encrypted: only the key that opens them is locked with the new password. Other computers will need the new password too.',
+    confirm: 'Change Password',
+    fields: [
+      { id: 'current', type: 'password', label: 'Current password', autocomplete: 'current-password' },
+      { id: 'password', type: 'password', label: 'New password', autocomplete: 'new-password', hint: `At least ${v.minPassword} characters.` },
+      { id: 'repeat', type: 'password', label: 'New password again', autocomplete: 'new-password' },
+    ],
+    onSubmit: async ({ current: old, password, repeat }) => {
+      const problem = newSecretProblem(password, repeat, v.minPassword, 'password');
+      if (problem) return problem;
+      return (await api.vaultChangePassword(old, password))?.error;
+    },
+  });
+  if (done) setFormStatus('vault-form-status', 'Password changed.', 'ok');
+});
+
+$('vault-disable').addEventListener('click', async () => {
+  const done = await openDialog({
+    title: 'Turn off encryption',
+    intro: `The notes in ${current.destinationDisplay} are decrypted back into normal PDFs, readable by any app (and by anyone who can see the folder).`,
+    confirm: 'Decrypt',
+    fields: [{ id: 'password', type: 'password', label: 'Password', autocomplete: 'current-password' }],
+    onSubmit: async ({ password }) => (await api.vaultDisable(password))?.error,
+  });
+  if (done) {
+    setFormStatus('vault-form-status', 'Decrypting the notes folder.', 'ok');
+    $('vault-form-status').dataset.progress = '1';
+  }
+});
+
+$('vault-retry').addEventListener('click', async () => {
+  const result = await api.vaultRetry();
+  setFormStatus('vault-form-status', result?.error ?? '', result?.error ? 'error' : '');
+});
+
+$('vault-remember').addEventListener('change', async () => {
+  const result = await api.vaultRemember($('vault-remember').checked);
+  setFormStatus('vault-form-status', result?.error ?? '', result?.error ? 'error' : '');
+});
+
+// The password screen for an encrypted folder.
+let vaultScreenShown = false;
+
+function renderVaultScreen() {
+  const v = current.vault;
+  const show = !current.locked && v.enabled && !v.unlocked;
+  $('vault-screen').hidden = !show;
+  if (!show) {
+    vaultScreenShown = false;
+    return;
+  }
+  $('vault-screen-text').textContent = v.error
+    ? `Its encryption settings can’t be read: ${v.error}. Choose another folder, or put the folder’s .arem-vault.json back.`
+    : `Enter the password for ${current.destinationDisplay} to read and save notes.`;
+  $('vault-password').hidden = Boolean(v.error);
+  $('vault-unlock').hidden = Boolean(v.error);
+  $('vault-screen-remember-row').hidden = Boolean(v.error) || !v.canRemember;
+  if (!vaultScreenShown) {
+    vaultScreenShown = true;
+    $('vault-password').value = '';
+    setFormStatus('vault-error', '', 'error');
+    $('vault-password').focus();
+  }
+}
+
+$('vault-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const password = $('vault-password').value;
+  if (!password) return $('vault-password').focus();
+  $('vault-unlock').disabled = true;
+  setFormStatus('vault-error', 'Checking…', '');
+  try {
+    const result = await api.vaultUnlock(password, $('vault-screen-remember').checked);
+    if (result?.error) {
+      setFormStatus('vault-error', result.error, 'error');
+      $('vault-password').select();
+    } else {
+      $('vault-password').value = '';
+      setFormStatus('vault-error', '', 'error');
+    }
+  } finally {
+    $('vault-unlock').disabled = false;
+  }
+});
+$('vault-other-folder').addEventListener('click', async () => {
+  const result = await api.chooseDestination();
+  if (result?.error) setFormStatus('vault-error', result.error, 'error');
+});
+
+// ---- App lock
+
+$('lock-enabled').addEventListener('change', async () => {
+  const turningOn = $('lock-enabled').checked;
+  $('lock-enabled').checked = current.lock.enabled; // until it's done
+  const min = current.lock.minPasscode;
+  const done = turningOn
+    ? await openDialog({
+        title: 'Lock with a passcode',
+        intro: `The app will ask for it when it starts, after it’s been left idle, and when you lock it (${MOD}L).`,
+        confirm: 'Turn On',
+        fields: [
+          { id: 'passcode', type: 'password', label: 'Passcode', autocomplete: 'new-password', hint: `At least ${min} characters.` },
+          { id: 'repeat', type: 'password', label: 'Passcode again', autocomplete: 'new-password' },
+        ],
+        onSubmit: async ({ passcode, repeat }) => newSecretProblem(passcode, repeat, min, 'passcode') ?? (await api.lockSet(passcode))?.error,
+      })
+    : await openDialog({
+        title: 'Turn off the app lock',
+        confirm: 'Turn Off',
+        fields: [{ id: 'passcode', type: 'password', label: 'Passcode', autocomplete: 'current-password' }],
+        onSubmit: async ({ passcode }) => (await api.lockDisable(passcode))?.error,
+      });
+  if (done) setFormStatus('lock-form-status', turningOn ? `The app lock is on. ${MOD}L locks it now.` : 'The app lock is off.', 'ok');
+});
+
+$('lock-change').addEventListener('click', async () => {
+  const min = current.lock.minPasscode;
+  const done = await openDialog({
+    title: 'Change the passcode',
+    confirm: 'Change Passcode',
+    fields: [
+      { id: 'current', type: 'password', label: 'Current passcode', autocomplete: 'current-password' },
+      { id: 'passcode', type: 'password', label: 'New passcode', autocomplete: 'new-password', hint: `At least ${min} characters.` },
+      { id: 'repeat', type: 'password', label: 'New passcode again', autocomplete: 'new-password' },
+    ],
+    onSubmit: async ({ current: old, passcode, repeat }) => newSecretProblem(passcode, repeat, min, 'passcode') ?? (await api.lockSet(passcode, old))?.error,
+  });
+  if (done) setFormStatus('lock-form-status', 'Passcode changed.', 'ok');
+});
+
+$('lock-touchid').addEventListener('change', async () => {
+  const result = await api.lockSettings({ touchId: $('lock-touchid').checked });
+  if (result?.cancelled) $('lock-touchid').checked = current.lock.touchId;
+  if (result?.error) setFormStatus('lock-form-status', result.error, 'error');
+});
+$('lock-idle').addEventListener('change', () => api.lockSettings({ idleMinutes: Number($('lock-idle').value) }));
+$('lock-sleep').addEventListener('change', () => api.lockSettings({ onSleep: $('lock-sleep').checked }));
+$('lock-now').addEventListener('click', () => api.lockNow());
+$('nav-lock').addEventListener('click', () => api.lockNow());
+
+// The lock screen. Touch ID is offered once each time it locks, when the window has focus.
+let lockShown = false;
+let touchIdAsked = false;
+
+function renderLockScreen() {
+  const locked = Boolean(current.locked);
+  document.body.classList.toggle('locked', locked);
+  $('lock-screen').hidden = !locked;
+  $('lock-touchid-button').hidden = !current.lock.touchId;
+  if (locked && !lockShown) {
+    lockShown = true;
+    touchIdAsked = false;
+    closeDialog();
+    setForgotMode(false);
+    askTouchId();
+  } else if (!locked) {
+    lockShown = false;
+  }
+}
+
+async function askTouchId(force = false) {
+  if (!current?.locked || !current.lock.touchId || (touchIdAsked && !force) || !document.hasFocus()) return;
+  touchIdAsked = true;
+  const result = await api.lockTouchId();
+  if (result?.error) setFormStatus('lock-error', result.error, 'error');
+}
+window.addEventListener('focus', () => {
+  askTouchId();
+  relistIfStale(15000); // back from the tablet, perhaps having deleted or added notes there
+});
+$('lock-touchid-button').addEventListener('click', () => askTouchId(true));
+
+// "Forgot the passcode?": the same field takes the notes folder's encryption password instead.
+let forgotMode = false;
+
+function setForgotMode(on) {
+  forgotMode = on;
+  $('lock-hint').textContent = on
+    ? 'Enter the encryption password of your notes folder. It removes the app lock; you can set a new passcode in Settings.'
+    : 'Enter your passcode to continue.';
+  $('lock-passcode').placeholder = on ? 'Encryption password' : 'Passcode';
+  $('lock-passcode').setAttribute('aria-label', $('lock-passcode').placeholder);
+  $('lock-unlock').textContent = on ? 'Remove Lock' : 'Unlock';
+  $('lock-forgot').textContent = on ? 'Use the passcode' : 'Forgot the passcode?';
+  $('lock-passcode').value = '';
+  setFormStatus('lock-error', '', 'error');
+  $('lock-passcode').focus();
+}
+
+$('lock-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const passcode = $('lock-passcode').value;
+  if (!passcode) return $('lock-passcode').focus();
+  $('lock-unlock').disabled = true;
+  try {
+    const result = forgotMode ? await api.lockForgot(passcode) : await api.lockUnlock(passcode);
+    if (result?.removed) setFormStatus('lock-form-status', 'The app lock was removed. Turn it on again to set a new passcode.', 'ok');
+    if (result?.error) {
+      setFormStatus('lock-error', result.error, 'error');
+      $('lock-passcode').select();
+    } else {
+      $('lock-passcode').value = '';
+    }
+  } finally {
+    $('lock-unlock').disabled = false;
+  }
+});
+
+$('lock-forgot').addEventListener('click', async () => {
+  if (forgotMode) return setForgotMode(false);
+  if (!current.vault.enabled || current.vault.error) {
+    const result = await api.lockForgot('');
+    const file = result?.configFile ?? 'config.json in the app’s settings folder';
+    setFormStatus(
+      'lock-error',
+      `The passcode can’t be recovered. To remove the lock, quit the app, open ${file} in a text editor, delete the "lock" entry, and start the app again.`,
+      ''
+    );
+    return;
+  }
+  setForgotMode(true);
+});
+
+// ---------------------------------------------------------------------------
 // Downloads (header button, selection bar, activity strip)
 
-const canDownload = () => current?.status === 'ok' && !current.job && !current.reading;
+// A sync doesn't count: it steps aside for whatever the user starts (see yieldSync in main.js).
+const jobRunning = () => Boolean(current?.job) && current.job.kind !== 'sync';
+const notesLocked = () => Boolean(current?.vault.enabled && (!current.vault.unlocked || current.vault.status !== 'ready'));
+const canDownload = () => current?.status === 'ok' && !jobRunning() && !current.reading && !notesLocked();
 const noteTarget = (d) => ({ type: 'notebook', id: d.id, name: d.name, folders: d.folders, modified: d.modified, fileType: d.fileType, favorite: d.favorite });
 const selectedNeedingThumbnails = () =>
   [...selected].map((id) => index?.docById.get(id)).filter((d) => d && d.modified && !local[d.id]?.thumb);
@@ -1199,7 +2291,7 @@ function displayDestination(destination) {
 }
 
 function renderActivity() {
-  const job = current.job;
+  const job = quietJob(current.job) ? null : current.job;
   const result = current.lastResult;
   const showResult = !job && Boolean(result) && result.at !== dismissedResultAt;
   $('activity').hidden = !job && !showResult;
@@ -1218,18 +2310,21 @@ function renderActivity() {
     if (job.phase === 'listing') {
       text = 'Finding notebooks…';
       bar.removeAttribute('value'); // indeterminate
+    } else if (job.phase === 'converting' && !job.total) {
+      text = job.kind === 'encrypt' ? 'Encrypting the notes folder…' : 'Decrypting the notes folder…';
+      bar.removeAttribute('value');
     } else if (job.phase === 'combining') {
       text = `Combining into ${job.name}\u2026`;
       bar.removeAttribute('value');
     } else {
-      const verb = { thumbnails: 'Getting thumbnail', upload: 'Uploading', combine: 'Getting PDF' }[job.kind] ?? 'Downloading';
+      const verb = { thumbnails: 'Getting thumbnail', upload: 'Uploading', combine: 'Getting PDF', sync: 'Syncing', encrypt: 'Encrypting', decrypt: 'Decrypting' }[job.kind] ?? 'Downloading';
       text = job.name ? `${verb} ${job.current} of ${job.total}: ${job.name}` : `${verb}s\u2026`;
       bar.max = job.total || 1;
       bar.value = Math.max(0, job.current - 1);
     }
     $('activity-text').textContent = job.stopping ? `${text} (stopping after this one)` : text;
     $('stop').disabled = job.stopping;
-    $('stop').hidden = job.phase === 'combining'; // one step, can't be interrupted
+    $('stop').hidden = job.phase === 'combining' || job.phase === 'converting'; // can't be interrupted (converting resumes next time)
     return;
   }
   if (!showResult) return;
@@ -1239,7 +2334,11 @@ function renderActivity() {
   const where = displayDestination(result.destination);
   let text;
   $('activity-open').textContent = 'Open folder';
-  if (result.kind === 'combine') {
+  if (result.kind === 'encrypt' || result.kind === 'decrypt') {
+    const done = result.kind === 'encrypt' ? 'Encrypted' : 'Decrypted';
+    if (!result.ok) text = `${result.kind === 'encrypt' ? 'Encrypting' : 'Decrypting'} the notes folder didn’t finish: ${result.error}.`;
+    else text = `${done} ${plural(s.downloaded, 'file')} in ${where}.`;
+  } else if (result.kind === 'combine') {
     if (!result.ok) text = `Combining failed: ${result.error}.`;
     else if (s.stopped) text = 'Combining stopped. Nothing was saved.';
     else {
@@ -1275,7 +2374,8 @@ function renderActivity() {
     text = parts.join(', ') + (s.stopped ? ' (stopped early).' : '.');
     if (s.backupsUnavailable) text += ' This tablet can’t export .rmdoc files, so no backups were saved.';
   }
-  if (result.kind === 'download' && result.auto) text = `Tablet connected. ${text}`;
+  if (result.kind === 'download' && result.auto === 'sync') text = `Synced with the tablet. ${text}`;
+  else if (result.kind === 'download' && result.auto) text = `Tablet connected. ${text}`;
   $('activity-text').textContent = text;
 
   const failures = s?.failed ?? [];
@@ -1308,6 +2408,7 @@ function readerElapsed() {
 
 function renderReaderTools() {
   if (!viewer || reading?.state !== 'ready') return;
+  sizeEditor(); // an open text box follows the zoom
   $('reader-page').textContent = `Page ${viewer.current} of ${viewer.pageCount}`;
   $('zoom-fit').textContent = `${Math.round(viewer.scale * 100)}%`;
   $('zoom-fit').setAttribute('aria-pressed', String(viewer.zoom === 'fit'));
@@ -1344,7 +2445,7 @@ function renderReaderDownload() {
 function renderReader() {
   const open = Boolean(reading);
   $('reader').hidden = !open;
-  if (!open) return;
+  if (!open) return void ($('annot-bar').hidden = true);
   const { doc, state } = reading;
   const ready = state === 'ready';
   $('reader-name').textContent = doc.name;
@@ -1368,7 +2469,19 @@ function renderReader() {
   $('reader-external').hidden = !ready;
   $('reader-print').hidden = !ready;
   $('reader-png').hidden = !ready;
+  // Dark pages, and the button that flips them for this note (only in dark mode).
+  const dark = readerPagesDark();
+  $('reader').classList.toggle('dark-pages', dark);
+  $('reader-dark').hidden = !ready || !darkQuery.matches || Boolean(annot); // annotating is on white pages
+  $('reader-dark').setAttribute('aria-pressed', String(dark));
+  $('reader-dark').title = dark ? 'Show this note on white pages' : 'Show this note on dark pages';
+  $('reader-dark').setAttribute('aria-label', $('reader-dark').title);
   $('reader-download').hidden = !ready;
+  // Annotating: PDFs only (a notebook would come back to the tablet as a PDF, not a notebook).
+  $('reader-annotate').hidden = !ready || typeClass(doc.fileType) !== 'pdf' || !reading.pages;
+  $('annot-bar').hidden = !annot;
+  $('reader-annotate').setAttribute('aria-pressed', String(Boolean(annot)));
+  renderAnnotStatus();
   $('reader-spinner').hidden = state !== 'loading';
   $('reader-action').hidden = ready;
 
@@ -1395,7 +2508,8 @@ function renderReader() {
 }
 
 async function openReader(doc) {
-  if (current?.job) return alert('Wait for the download to finish.');
+  if (jobRunning()) return alert('Wait for the download to finish.');
+  if (!stopAnnotating()) return;
   // Without the tablet, the main process opens the copy saved on this computer, if any.
   viewer?.close();
   const mine = { doc, state: 'loading' };
@@ -1437,17 +2551,25 @@ async function openReader(doc) {
   if (!local[doc.id]?.thumb) refreshLocal(); // it now has a PDF here
 }
 
+/** Closes the reader; returns false if the user keeps unsaved annotations open instead. */
 function closeReader() {
-  if (!reading) return;
+  if (!reading) return true;
+  if (!stopAnnotating()) return false;
   if (reading.state === 'loading') api.cancelOpenNote();
   reading = null;
   readerDownloadAt = null;
   clearInterval(readerTimer);
   viewer?.close();
   renderReader();
+  return true;
 }
 
 $('reader-back').addEventListener('click', closeReader);
+$('reader-dark').addEventListener('click', () => {
+  if (!reading) return;
+  reading.darkPages = !readerPagesDark();
+  renderReader();
+});
 $('reader-action').addEventListener('click', () => {
   if (!reading) return;
   if (reading.state === 'loading') closeReader();
@@ -1556,6 +2678,692 @@ $('open-folder').addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Annotating PDFs. Each page gets an SVG layer (its viewBox is the page at 100%, so it zooms
+// with the page); items are kept in those units and turned into PDF coordinates on Save, where
+// main.js (src/annotate.js) writes them in: ink, shapes and text into the page, comments as PDF
+// comments. The tablet can't replace a document over USB, so Save uploads a new one.
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const ANNOT_TOOLS = ['browse', 'pen', 'highlighter', 'eraser', 'text', 'line', 'arrow', 'rect', 'ellipse', 'note'];
+const TOOL_KEYS = { v: 'browse', p: 'pen', h: 'highlighter', e: 'eraser', t: 'text', l: 'line', a: 'arrow', r: 'rect', o: 'ellipse', c: 'note' };
+const INK_COLORS = [
+  ['#1f2328', 'Black'],
+  ['#2563eb', 'Blue'],
+  ['#dc2626', 'Red'],
+  ['#15803d', 'Green'],
+  ['#ea580c', 'Orange'],
+  ['#7c3aed', 'Purple'],
+];
+const MARKER_COLORS = [
+  ['#fde047', 'Yellow'],
+  ['#86efac', 'Green'],
+  ['#93c5fd', 'Blue'],
+  ['#f9a8d4', 'Pink'],
+  ['#fdba74', 'Orange'],
+];
+const NOTE_COLORS = [
+  ['#fcd34d', 'Yellow'],
+  ['#86efac', 'Green'],
+  ['#93c5fd', 'Blue'],
+  ['#f9a8d4', 'Pink'],
+];
+// Sizes in PDF points: line widths, or the text size.
+const ANNOT_SIZES = {
+  ink: [
+    [1, 'Fine'],
+    [2, 'Medium'],
+    [4, 'Bold'],
+  ],
+  marker: [
+    [8, 'Narrow'],
+    [14, 'Medium'],
+    [22, 'Wide'],
+  ],
+  text: [
+    [10, 'Small'],
+    [14, 'Medium'],
+    [20, 'Large'],
+  ],
+};
+const MARKER_OPACITY = 0.5;
+const NOTE_SIZE = 20; // pt, as src/annotate.js draws the comment icon
+const TEXT_FONT = 'Helvetica, Arial, sans-serif'; // what the PDF gets, when it has the characters
+const LINE_HEIGHT = 1.2;
+const FIRST_BASELINE = 0.85; // × size below a text box's top
+
+const toolColors = (tool) => (tool === 'highlighter' ? MARKER_COLORS : tool === 'note' ? NOTE_COLORS : INK_COLORS);
+const toolSizes = (tool) => (tool === 'highlighter' ? ANNOT_SIZES.marker : tool === 'text' ? ANNOT_SIZES.text : ANNOT_SIZES.ink);
+
+let annot = null; // while annotating: { tool, color: {tool}, size: {tool}, pages: Map(n → items), undo, redo, dirty, layers: Map(n → svg), editor }
+const annotPrefs = prefs.get('annotate', {}); // last tool, colours and sizes
+
+function annotating() {
+  return Boolean(annot);
+}
+
+function startAnnotating() {
+  if (!viewer || reading?.state !== 'ready' || annot) return;
+  const color = {};
+  const size = {};
+  for (const tool of ANNOT_TOOLS) {
+    const colors = toolColors(tool).map(([c]) => c);
+    const sizes = toolSizes(tool).map(([s]) => s);
+    color[tool] = colors.includes(annotPrefs.color?.[tool]) ? annotPrefs.color[tool] : colors[0];
+    size[tool] = sizes.includes(annotPrefs.size?.[tool]) ? annotPrefs.size[tool] : sizes[1];
+  }
+  const tool = ANNOT_TOOLS.includes(annotPrefs.tool) ? annotPrefs.tool : 'pen';
+  annot = { tool, color, size, pages: new Map(), undo: [], redo: [], dirty: false, saved: null, layers: new Map(), editor: null };
+  for (let n = 1; n <= viewer.pageCount; n++) addLayer(n);
+  renderReader();
+  renderAnnotBar();
+}
+
+/** Ends annotating; asks first if there's unsaved work. Returns false if the user kept it. */
+function stopAnnotating({ ask = true } = {}) {
+  if (!annot) return true;
+  commitEditor();
+  if (ask && annot.dirty && !confirm('Discard your annotations? They haven’t been saved.')) return false;
+  for (const layer of annot.layers.values()) layer.remove();
+  annot = null;
+  renderAnnotBar();
+  renderReader();
+  return true;
+}
+
+function saveAnnotPrefs() {
+  prefs.set('annotate', { tool: annot.tool, color: annot.color, size: annot.size });
+  Object.assign(annotPrefs, prefs.get('annotate', {}));
+}
+
+function addLayer(n) {
+  const info = viewer.pageInfo(n);
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.classList.add('annot-layer');
+  svg.setAttribute('viewBox', `0 0 ${info.width} ${info.height}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.dataset.page = String(n);
+  svg.addEventListener('pointerdown', (event) => onLayerDown(event, n, svg));
+  info.el.append(svg);
+  annot.layers.set(n, svg);
+  drawLayer(n);
+}
+
+const itemsOn = (n) => annot.pages.get(n) ?? [];
+
+/** Records the state for undo, then sets page n's items. */
+function changePage(n, items) {
+  annot.undo.push(new Map(annot.pages));
+  if (annot.undo.length > 200) annot.undo.shift();
+  annot.redo = [];
+  setItems(n, items);
+}
+
+function setItems(n, items) {
+  if (items.length) annot.pages.set(n, items);
+  else annot.pages.delete(n);
+  annot.dirty = true;
+  annot.saved = null;
+  drawLayer(n);
+  renderAnnotBar();
+}
+
+function undoRedo(from, to) {
+  if (!annot || !from.length) return;
+  commitEditor();
+  to.push(new Map(annot.pages));
+  const before = annot.pages;
+  annot.pages = from.pop();
+  annot.dirty = true;
+  annot.saved = null;
+  for (const n of new Set([...before.keys(), ...annot.pages.keys()])) drawLayer(n);
+  renderAnnotBar();
+}
+const undo = () => annot && undoRedo(annot.undo, annot.redo);
+const redo = () => annot && undoRedo(annot.redo, annot.undo);
+
+// ---- drawing on screen
+
+function svgEl(name, attrs = {}) {
+  const node = document.createElementNS(SVG_NS, name);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+  return node;
+}
+
+/** A smooth path through the points (through the midpoints, as src/annotate.js draws it). */
+function inkPath(points) {
+  const f = (n) => Math.round(n * 100) / 100;
+  if (points.length === 1) return `M ${f(points[0][0])} ${f(points[0][1])} l 0.01 0`;
+  if (points.length < 3) return `M ${points.map(([x, y]) => `${f(x)} ${f(y)}`).join(' L ')}`;
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const at = ([x, y]) => `${f(x)} ${f(y)}`;
+  let d = `M ${at(points[0])} L ${at(mid(points[0], points[1]))}`;
+  for (let i = 1; i < points.length - 1; i++) d += ` Q ${at(points[i])} ${at(mid(points[i], points[i + 1]))}`;
+  return `${d} L ${at(points[points.length - 1])}`;
+}
+
+/** The outline of a shape as points (what's drawn and what's saved). */
+function shapePoints(item) {
+  const [ax, ay] = item.a;
+  const [bx, by] = item.b;
+  switch (item.shape) {
+    case 'rect':
+      return [
+        [ax, ay],
+        [bx, ay],
+        [bx, by],
+        [ax, by],
+      ];
+    case 'ellipse': {
+      const [cx, cy, rx, ry] = [(ax + bx) / 2, (ay + by) / 2, Math.abs(bx - ax) / 2, Math.abs(by - ay) / 2];
+      return Array.from({ length: 72 }, (_, i) => [cx + rx * Math.cos((i / 72) * 2 * Math.PI), cy + ry * Math.sin((i / 72) * 2 * Math.PI)]);
+    }
+    default:
+      return [item.a, item.b];
+  }
+}
+
+/** The two sides of an arrow's head, at b. */
+function arrowHead(item) {
+  const [ax, ay] = item.a;
+  const [bx, by] = item.b;
+  const angle = Math.atan2(by - ay, bx - ax);
+  const length = Math.max(8, item.width * 4);
+  const side = (turn) => [bx - length * Math.cos(angle + turn), by - length * Math.sin(angle + turn)];
+  return [side(Math.PI / 7), [bx, by], side(-Math.PI / 7)];
+}
+
+const textLines = (item) => item.text.split('\n');
+
+function measureText(text, size) {
+  const context = (measureText.canvas ??= document.createElement('canvas')).getContext('2d');
+  context.font = `${size}px ${TEXT_FONT}`;
+  const lines = text.split('\n');
+  return { width: Math.max(...lines.map((line) => context.measureText(line).width), size * 0.5), height: lines.length * size * LINE_HEIGHT };
+}
+
+function itemNode(item) {
+  const stroke = { stroke: item.color, 'stroke-width': item.width, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+  switch (item.kind) {
+    case 'ink':
+      return svgEl('path', { d: inkPath(item.points), ...stroke, ...(item.tool === 'highlighter' ? { opacity: MARKER_OPACITY, class: 'marker' } : {}) });
+    case 'shape': {
+      const points = shapePoints(item);
+      const g = svgEl('g');
+      const tag = item.shape === 'rect' || item.shape === 'ellipse' ? 'polygon' : 'polyline';
+      g.append(svgEl(tag, { points: points.map((p) => p.join(',')).join(' '), ...stroke }));
+      if (item.shape === 'arrow') g.append(svgEl('polyline', { points: arrowHead(item).map((p) => p.join(',')).join(' '), ...stroke }));
+      return g;
+    }
+    case 'text': {
+      const text = svgEl('text', { fill: item.color, 'font-size': item.size, 'font-family': TEXT_FONT, class: 'annot-text' });
+      textLines(item).forEach((line, i) => {
+        const span = svgEl('tspan', { x: item.x, y: item.y + item.size * (FIRST_BASELINE + LINE_HEIGHT * i) });
+        span.textContent = line || ' ';
+        text.append(span);
+      });
+      return text;
+    }
+    case 'note': {
+      const s = NOTE_SIZE;
+      const g = svgEl('g', { class: 'annot-note', transform: `translate(${item.x} ${item.y})` });
+      g.append(
+        svgEl('path', { d: `M1 1H${s - 1}V${s - 6}L${s - 6} ${s - 1}H1Z`, fill: item.color, stroke: '#403818', 'stroke-width': 0.8 }),
+        svgEl('path', { d: 'M4.5 7H13M4.5 10.5H15.5M4.5 14H15.5', stroke: '#403818', 'stroke-width': 0.8 })
+      );
+      const title = svgEl('title');
+      title.textContent = item.text;
+      g.append(title);
+      g.addEventListener('click', (event) => {
+        if (annot?.tool !== 'browse') return; // the comment tool opens it from pointerdown
+        event.stopPropagation();
+        editNote(Number(g.closest('svg').dataset.page), item);
+      });
+      return g;
+    }
+  }
+  return svgEl('g');
+}
+
+function drawLayer(n) {
+  const layer = annot?.layers.get(n);
+  if (!layer) return;
+  const items = itemsOn(n);
+  // Highlighter under the ink, as in the saved PDF.
+  const order = [...items.filter((i) => i.tool === 'highlighter'), ...items.filter((i) => i.tool !== 'highlighter')];
+  layer.replaceChildren(...order.filter((i) => i !== annot.editor?.item).map(itemNode));
+}
+
+// ---- pointer input
+
+/** The pointer's spot on page n, in the layer's units (the page at 100%). */
+function layerPoint(svg, event) {
+  const box = svg.getBoundingClientRect();
+  const [, , width, height] = svg.getAttribute('viewBox').split(' ').map(Number);
+  return [((event.clientX - box.left) * width) / box.width, ((event.clientY - box.top) * height) / box.height];
+}
+
+function onLayerDown(event, n, svg) {
+  if (!annot || event.button !== 0) return;
+  const tool = annot.tool;
+  if (tool === 'browse') return;
+  event.preventDefault();
+  commitEditor();
+  const start = layerPoint(svg, event);
+  if (tool === 'text') return editText(n, hitItem(n, start, 0, (i) => i.kind === 'text') ?? null, start);
+  if (tool === 'note') {
+    const hit = hitItem(n, start, 0, (i) => i.kind === 'note');
+    return editNote(n, hit, hit ? null : [start[0] - NOTE_SIZE / 2, start[1] - NOTE_SIZE / 2]);
+  }
+  svg.setPointerCapture(event.pointerId);
+  const color = annot.color[tool];
+  const width = annot.size[tool];
+  let live = null;
+  let points = [start];
+  let erased = false;
+  const before = itemsOn(n);
+
+  const move = (e) => {
+    const list = e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e];
+    for (const sample of list) {
+      const p = layerPoint(svg, sample);
+      if (tool === 'eraser') {
+        const keep = itemsOn(n).filter((item) => !hits(item, p, 4));
+        if (keep.length !== itemsOn(n).length) {
+          if (!erased) {
+            annot.undo.push(new Map(annot.pages)); // one undo step per stroke of the eraser
+            annot.redo = [];
+          }
+          erased = true;
+          setItems(n, keep);
+        }
+        continue;
+      }
+      const last = points[points.length - 1];
+      if (tool === 'pen' || tool === 'highlighter') {
+        if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 0.6) points.push(p);
+      } else {
+        points = [start, e.shiftKey ? constrain(start, p, tool) : p];
+      }
+    }
+    if (tool === 'eraser') return;
+    live?.remove();
+    live = itemNode(draft());
+    svg.append(live);
+  };
+  const draft = () =>
+    tool === 'pen' || tool === 'highlighter'
+      ? { kind: 'ink', tool, color, width, points: [...points] }
+      : { kind: 'shape', shape: tool, color, width, a: points[0], b: points[points.length - 1] };
+  const up = () => {
+    svg.removeEventListener('pointermove', move);
+    svg.removeEventListener('pointerup', up);
+    svg.removeEventListener('pointercancel', up);
+    live?.remove();
+    if (tool === 'eraser') return;
+    const item = draft();
+    if (item.kind === 'shape' && Math.hypot(item.b[0] - item.a[0], item.b[1] - item.a[1]) < 2) return; // a click, not a shape
+    item.points &&= simplify(item.points, 0.25);
+    changePage(n, [...before, item]);
+  };
+  svg.addEventListener('pointermove', move);
+  svg.addEventListener('pointerup', up);
+  svg.addEventListener('pointercancel', up);
+  if (tool === 'eraser') move(event);
+}
+
+/** Shift: lines and arrows snap to 45°, rectangles and ellipses become squares and circles. */
+function constrain([ax, ay], [bx, by], tool) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  if (tool === 'rect' || tool === 'ellipse') {
+    const side = Math.max(Math.abs(dx), Math.abs(dy));
+    return [ax + Math.sign(dx || 1) * side, ay + Math.sign(dy || 1) * side];
+  }
+  const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+  const length = Math.hypot(dx, dy);
+  return [ax + length * Math.cos(angle), ay + length * Math.sin(angle)];
+}
+
+/** Drops points closer than `tolerance` to the line between their neighbours (Ramer–Douglas–Peucker). */
+function simplify(points, tolerance) {
+  if (points.length < 3) return points;
+  const keep = new Uint8Array(points.length);
+  keep[0] = keep[points.length - 1] = 1;
+  const stack = [[0, points.length - 1]];
+  while (stack.length) {
+    const [from, to] = stack.pop();
+    let worst = 0;
+    let at = -1;
+    for (let i = from + 1; i < to; i++) {
+      const d = segmentDistance(points[i], points[from], points[to]);
+      if (d > worst) [worst, at] = [d, i];
+    }
+    if (worst > tolerance) {
+      keep[at] = 1;
+      stack.push([from, at], [at, to]);
+    }
+  }
+  return points.filter((_, i) => keep[i]);
+}
+
+function segmentDistance([px, py], [ax, ay], [bx, by]) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const length = dx * dx + dy * dy;
+  const t = length ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length)) : 0;
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function polylineDistance(p, points, closed = false) {
+  if (points.length === 1) return Math.hypot(p[0] - points[0][0], p[1] - points[0][1]);
+  let best = Infinity;
+  const count = closed ? points.length : points.length - 1;
+  for (let i = 0; i < count; i++) best = Math.min(best, segmentDistance(p, points[i], points[(i + 1) % points.length]));
+  return best;
+}
+
+/** Whether the spot p (within `radius`) touches the item. */
+function hits(item, p, radius) {
+  const inBox = (x, y, w, h) => p[0] >= x - radius && p[0] <= x + w + radius && p[1] >= y - radius && p[1] <= y + h + radius;
+  switch (item.kind) {
+    case 'ink':
+      return polylineDistance(p, item.points) <= item.width / 2 + radius;
+    case 'shape': {
+      const closed = item.shape === 'rect' || item.shape === 'ellipse';
+      if (polylineDistance(p, shapePoints(item), closed) <= item.width / 2 + radius) return true;
+      return item.shape === 'arrow' && polylineDistance(p, arrowHead(item)) <= item.width / 2 + radius;
+    }
+    case 'text':
+      return inBox(item.x, item.y, item.w, item.h);
+    case 'note':
+      return inBox(item.x, item.y, NOTE_SIZE, NOTE_SIZE);
+  }
+  return false;
+}
+
+function hitItem(n, p, radius, filter) {
+  return [...itemsOn(n)].reverse().find((item) => filter(item) && hits(item, p, radius));
+}
+
+// ---- text boxes and comments
+
+/** Opens a text box on page n: `item` to change one, else a new one at `at` (top-left). */
+function editText(n, item, at) {
+  const info = viewer.pageInfo(n);
+  const size = item?.size ?? annot.size.text;
+  const color = item?.color ?? annot.color.text;
+  const [x, y] = item ? [item.x, item.y] : [at[0], at[1] - size * 0.6];
+  const box = el('textarea', { className: 'annot-editor', attrs: { rows: '1', spellcheck: 'true', 'aria-label': 'Text' } });
+  box.value = item?.text ?? '';
+  Object.assign(box.style, { left: `${(x / info.width) * 100}%`, top: `${(y / info.height) * 100}%`, color, fontFamily: TEXT_FONT });
+  box.dataset.size = String(size);
+  annot.editor = { n, item, x, y, size, color, box };
+  info.el.append(box);
+  sizeEditor();
+  drawLayer(n); // hides the item being changed
+  box.addEventListener('input', sizeEditor);
+  box.addEventListener('blur', () => commitEditor());
+  box.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
+      event.preventDefault();
+      event.stopPropagation();
+      commitEditor();
+    }
+  });
+  box.addEventListener('pointerdown', (event) => event.stopPropagation());
+  requestAnimationFrame(() => box.focus());
+}
+
+/** The open text box follows its text, at the page's zoom. */
+function sizeEditor() {
+  const editor = annot?.editor;
+  if (!editor) return;
+  const scale = viewer.scale;
+  const { width, height } = measureText(editor.box.value || ' ', editor.size);
+  Object.assign(editor.box.style, {
+    fontSize: `${editor.size * scale}px`,
+    width: `${(width + editor.size) * scale}px`,
+    height: `${height * scale + 2}px`,
+  });
+}
+
+function commitEditor() {
+  const editor = annot?.editor;
+  if (!editor) return;
+  annot.editor = null;
+  editor.box.remove();
+  const text = editor.box.value.replace(/\s+$/, '');
+  const others = itemsOn(editor.n).filter((i) => i !== editor.item);
+  if (!text) {
+    if (editor.item) changePage(editor.n, others);
+    else drawLayer(editor.n);
+    return;
+  }
+  if (editor.item?.text === text) return drawLayer(editor.n);
+  const { width, height } = measureText(text, editor.size);
+  const item = { kind: 'text', text, x: editor.x, y: editor.y, size: editor.size, color: editor.color, w: width, h: height };
+  const items = itemsOn(editor.n);
+  changePage(editor.n, editor.item ? items.map((i) => (i === editor.item ? item : i)) : [...items, item]);
+}
+
+/** A comment: change `item`, or add one with its icon's top-left at `at`. */
+async function editNote(n, item, at) {
+  let value = null;
+  const ok = await openDialog({
+    title: item ? 'Comment' : 'Add a comment',
+    intro: 'Saved as a PDF comment: PDF apps show its icon and open it. The tablet may not show it.',
+    fields: [{ id: 'text', type: 'textarea', label: 'Comment', value: item?.text ?? '' }],
+    confirm: item ? 'Save' : 'Add',
+    onSubmit: (values) => void (value = values.text.trim()),
+  });
+  if (!ok || !annot) return;
+  const others = itemsOn(n).filter((i) => i !== item);
+  if (!value) return item && changePage(n, others); // emptied: removed
+  const next = item ? { ...item, text: value } : { kind: 'note', text: value, x: at[0], y: at[1], color: annot.color.note };
+  changePage(n, item ? itemsOn(n).map((i) => (i === item ? next : i)) : [...itemsOn(n), next]);
+}
+
+// ---- the toolbar
+
+function renderAnnotBar() {
+  const on = annotating();
+  $('annot-bar').hidden = !on;
+  $('reader-annotate').setAttribute('aria-pressed', String(on));
+  $('reader').classList.toggle('annotating', on);
+  if (!on) return;
+  const tool = annot.tool;
+  $('reader').dataset.tool = tool;
+  for (const button of $('annot-tools').querySelectorAll('button')) {
+    const pressed = button.dataset.tool === tool;
+    button.setAttribute('aria-checked', String(pressed));
+    button.setAttribute('aria-pressed', String(pressed));
+  }
+  const showColors = !['browse', 'eraser'].includes(tool);
+  const colors = showColors ? toolColors(tool) : [];
+  $('annot-colors').hidden = !showColors;
+  $('annot-colors').replaceChildren(
+    ...colors.map(([color, name]) => {
+      const swatch = el('button', { className: 'swatch', attrs: { type: 'button', role: 'radio', title: name, 'aria-label': name, 'aria-checked': String(annot.color[tool] === color) } });
+      swatch.style.setProperty('--swatch', color);
+      swatch.addEventListener('click', () => {
+        annot.color[tool] = color;
+        saveAnnotPrefs();
+        renderAnnotBar();
+      });
+      return swatch;
+    })
+  );
+  const showSizes = !['browse', 'eraser', 'note'].includes(tool);
+  $('annot-sizes').hidden = !showSizes;
+  $('annot-sizes').replaceChildren(
+    ...(showSizes ? toolSizes(tool) : []).map(([size, name], i) => {
+      const button = el('button', { attrs: { type: 'button', role: 'radio', title: name, 'aria-label': name, 'aria-pressed': String(annot.size[tool] === size) } });
+      if (tool === 'text') button.append(el('span', { className: 'size-a', text: 'A' }));
+      else button.append(el('span', { className: 'size-dot' }));
+      button.style.setProperty('--dot', `${[3, 5, 8][i]}px`);
+      button.style.setProperty('--glyph', `${[10, 13, 16][i]}px`);
+      button.addEventListener('click', () => {
+        annot.size[tool] = size;
+        saveAnnotPrefs();
+        renderAnnotBar();
+      });
+      return button;
+    })
+  );
+  renderAnnotStatus();
+}
+
+const annotCount = () => [...annot.pages.values()].reduce((sum, items) => sum + items.length, 0);
+
+/** Undo, redo, Save and the status line; cheap, so it follows every state update (uploads). */
+function renderAnnotStatus() {
+  if (!annot) return;
+  $('annot-undo').disabled = !annot.undo.length;
+  $('annot-redo').disabled = !annot.redo.length;
+  $('annot-save').disabled = annotCount() === 0;
+  const saved = annot.saved;
+  const upload = saved && current.annotatedUploads?.find((u) => u.token === saved.token);
+  let text;
+  if (saved) {
+    const where = `“${saved.name}” to ${saved.folder}`;
+    const parts = [];
+    if (upload?.status === 'waiting') {
+      parts.push(`${current.status !== 'ok' ? 'Uploads once the tablet is connected' : 'Uploads after the current job'}: ${where}`);
+    } else if (upload?.status === 'uploading') parts.push(`Uploading ${where}…`);
+    else if (upload?.status === 'done') parts.push(`Uploaded ${where} \u2713`);
+    else if (upload?.status === 'failed') parts.push(`Upload failed: ${upload.error}`);
+    else if (upload?.status === 'local') parts.push('Not on the tablet yet');
+    if (saved.copy) parts.push(`Copy saved to ${saved.copy}`);
+    text = parts.join(' · ');
+  } else {
+    text = annot.dirty ? `${plural(annotCount(), 'change')} · not saved` : 'Pick a tool and draw on the pages';
+  }
+  $('annot-status').textContent = text;
+  $('annot-status').title = text;
+  // A copy kept only here, or an upload that failed or was stopped, can still go to the tablet.
+  $('annot-upload').hidden = !['local', 'failed'].includes(upload?.status);
+  const label = `${upload?.status === 'failed' ? 'Try again: upload' : 'Upload'} “${saved?.name}” into ${saved?.folder} on the tablet${current.status === 'ok' ? '' : ', once it’s connected'}`;
+  $('annot-upload').title = label;
+  $('annot-upload').setAttribute('aria-label', label);
+  $('annot-show-copy').hidden = !saved?.copy;
+}
+
+function setTool(tool) {
+  if (!annot || !ANNOT_TOOLS.includes(tool)) return;
+  commitEditor();
+  annot.tool = tool;
+  saveAnnotPrefs();
+  renderAnnotBar();
+}
+
+$('reader-annotate').addEventListener('click', () => (annotating() ? stopAnnotating() : startAnnotating()));
+$('annot-done').addEventListener('click', () => stopAnnotating());
+$('annot-tools').addEventListener('click', (event) => setTool(event.target.closest('button[data-tool]')?.dataset.tool));
+$('annot-undo').addEventListener('click', undo);
+$('annot-redo').addEventListener('click', redo);
+$('annot-save').addEventListener('click', saveAnnotations);
+$('annot-show-copy').addEventListener('click', () => api.showAnnotatedCopy());
+$('annot-upload').addEventListener('click', async () => {
+  const token = annot?.saved?.token;
+  if (token) await api.uploadAnnotated(token);
+});
+
+// ---- saving
+
+/** A text box as a picture, for characters the PDF's built-in font doesn't have. */
+async function textPicture(item) {
+  const ratio = 4;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(item.w * ratio) + 2;
+  canvas.height = Math.ceil(item.h * ratio) + 2;
+  const context = canvas.getContext('2d');
+  context.scale(ratio, ratio);
+  context.font = `${item.size}px ${TEXT_FONT}`;
+  context.fillStyle = item.color;
+  textLines(item).forEach((line, i) => context.fillText(line, 0, item.size * (FIRST_BASELINE + LINE_HEIGHT * i)));
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+const rgbOf = (hex) => hexChannels(hex).map(Number);
+
+/** The annotations in the PDF's coordinates, as src/annotate.js takes them. */
+async function annotationsForPdf() {
+  const pages = [];
+  for (const [n, items] of [...annot.pages].sort((a, b) => a[0] - b[0])) {
+    const pdf = ([x, y]) => viewer.toPdfPoint(n, x, y).map((v) => Math.round(v * 100) / 100);
+    const rotate = viewer.pageInfo(n).rotate % 360;
+    const page = { n, paths: [], texts: [], notes: [] };
+    for (const item of items) {
+      if (item.kind === 'ink') {
+        const marker = item.tool === 'highlighter';
+        page.paths.push({ points: item.points.map(pdf), smooth: true, color: rgbOf(item.color), width: item.width, opacity: marker ? MARKER_OPACITY : 1, highlight: marker });
+      } else if (item.kind === 'shape') {
+        const closed = item.shape === 'rect' || item.shape === 'ellipse';
+        page.paths.push({ points: shapePoints(item).map(pdf), closed, color: rgbOf(item.color), width: item.width });
+        if (item.shape === 'arrow') page.paths.push({ points: arrowHead(item).map(pdf), color: rgbOf(item.color), width: item.width });
+      } else if (item.kind === 'text') {
+        const lines = textLines(item).map((text, i) => {
+          const [x, y] = pdf([item.x, item.y + item.size * (FIRST_BASELINE + LINE_HEIGHT * i)]);
+          return { text, x, y };
+        });
+        const [x1, y1] = pdf([item.x, item.y]);
+        const [x2, y2] = pdf([item.x + item.w, item.y + item.h]);
+        const rect = [Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)];
+        page.texts.push({ lines, size: item.size, color: rgbOf(item.color), rotate, rect, png: await textPicture(item) });
+      } else if (item.kind === 'note') {
+        const [x, y] = pdf([item.x, item.y]);
+        page.notes.push({ x, y, text: item.text, color: rgbOf(item.color) });
+      }
+    }
+    pages.push(page);
+  }
+  return pages;
+}
+
+async function saveAnnotations() {
+  if (!annot || !reading?.file) return;
+  commitEditor();
+  const mine = reading;
+  const { doc } = mine;
+  const connected = current.status === 'ok';
+  const folderName = folderLabel(doc);
+  const ok = await openDialog({
+    title: 'Save the annotated PDF',
+    intro: [
+      'The tablet keeps the original: over USB a document can be added, but not replaced or deleted. Once the annotated copy is on the tablet, delete the original there if you don’t need it.',
+      connected ? '' : 'The tablet isn’t connected: the copy uploads as soon as you connect it, as long as the app stays open.',
+    ].filter(Boolean),
+    fields: [
+      { id: 'name', type: 'text', label: 'Name', value: `${doc.name.replace(/\.pdf$/i, '')} (annotated)` },
+      { id: 'upload', type: 'check', label: connected ? `Upload to the tablet, into ${folderName}` : `Upload to the tablet, into ${folderName}, once it’s connected`, value: true },
+      { id: 'keepCopy', type: 'check', label: 'Also keep a copy on this computer', value: !connected },
+    ],
+    confirm: 'Save',
+    onSubmit: async (values) => {
+      const name = values.name.trim();
+      if (!name) return 'Give the PDF a name.';
+      if (!values.upload && !values.keepCopy) return 'Choose at least one: upload to the tablet, or keep a copy here.';
+      if (reading !== mine || !annot) return 'The note was closed.';
+      const result = await api.saveAnnotations({
+        file: mine.file,
+        name,
+        folder: { id: doc.parentId || null, name: folderName },
+        upload: values.upload,
+        keepCopy: values.keepCopy,
+        pages: await annotationsForPdf(),
+      });
+      if (result?.cancelled) return 'Pick where to keep the copy, or untick “Also keep a copy on this computer”.';
+      if (result?.error) return result.error;
+      if (!annot) return;
+      annot.dirty = false;
+      annot.saved = { token: result.token, name, folder: folderName, copy: result.copy ?? null };
+    },
+  });
+  if (ok) renderAnnotBar();
+}
+
+// ---------------------------------------------------------------------------
 
 let welcomeClosed = false;
 
@@ -1579,12 +3387,17 @@ function render() {
   renderDownloads();
   renderReader();
   renderWelcome();
+  renderLockScreen();
+  renderVaultScreen();
 }
 
 function onState(state) {
   const wasOk = current?.status === 'ok';
   const downloadEnded = Boolean(current?.job) && !state.job;
   const folderChanged = current && current.destination !== state.destination;
+  const libraryChanged = current && current.libraryStamp !== state.libraryStamp; // a sync found changes
+  // The encrypted folder was just unlocked (or encrypting/decrypting finished): its notes can be read now.
+  const notesOpened = current && notesLocked() && !(state.vault.enabled && (!state.vault.unlocked || state.vault.status !== 'ready'));
   if (current && current.tabletAddress !== state.tabletAddress) {
     // A different tablet: its notes and folder IDs mean nothing here.
     library = null;
@@ -1599,13 +3412,17 @@ function onState(state) {
   }
   current = state;
   applyTheme();
+  if (notesOpened) localLoadedFor = null; // read the saved notes again
   render();
+  const idle = !state.job || quietJob(state.job);
   const needLibrary = !library || librarySource === 'local' || libraryAddress !== state.tabletAddress;
-  const needLocal = (!library || (librarySource === 'local' && folderChanged)) && localLoadedFor !== state.destination;
-  if (state.status === 'ok' && !state.job && (needLibrary || (!wasOk && libraryError))) loadLibrary();
+  const needLocal = (!library || (librarySource === 'local' && (folderChanged || notesOpened))) && localLoadedFor !== state.destination;
+  // Listed again on every (re)connection, e.g. after the tablet slept: it may have changed meanwhile.
+  if (state.status === 'ok' && idle && (needLibrary || !wasOk)) loadLibrary();
   else if (state.status !== 'ok' && !state.job && needLocal) loadLocalLibrary();
   else if (downloadEnded && state.lastResult?.kind === 'upload' && state.lastResult.summary?.downloaded) loadLibrary();
-  else if (downloadEnded || folderChanged) refreshLocal();
+  else if (libraryChanged && state.status === 'ok') loadLibrary(true); // also refreshes thumbnails
+  else if (downloadEnded || folderChanged || notesOpened) refreshLocal();
 }
 
 // ---------------------------------------------------------------------------
@@ -1626,14 +3443,36 @@ $('search').addEventListener('keydown', (event) => {
 $('search').title = `Search note and folder names (${navigator.userAgent.includes('Mac') ? '\u2318F' : 'Ctrl+F'})`;
 
 document.addEventListener('keydown', (event) => {
+  // The lock and password screens have the keyboard to themselves.
+  if (current?.locked || !$('vault-screen').hidden) return;
+  if (!$('dialog').hidden) {
+    if (event.key === 'Escape') closeDialog();
+    return;
+  }
+  if ($('view-menu').matches(':popover-open')) return; // Escape closes it, and nothing else
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'l' && current?.lock.enabled) {
+    event.preventDefault();
+    return api.lockNow();
+  }
   if (!$('welcome').hidden) {
     if (event.key === 'Escape') $('welcome-ok').click();
     return; // the dialog has the keyboard
   }
   const mod = event.metaKey || event.ctrlKey;
+  if (mod && event.key === '\\') {
+    event.preventDefault();
+    return toggleSidebar();
+  }
   if (reading) {
     const key = event.key.toLowerCase();
-    if (event.key === 'Escape') return closeReader();
+    const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '');
+    if (inField && !mod) return; // typing a text box
+    if (annot && mod && key === 'z') {
+      event.preventDefault();
+      return event.shiftKey ? redo() : undo();
+    }
+    if (annot && !mod && !event.altKey && TOOL_KEYS[key]) return setTool(TOOL_KEYS[key]);
+    if (event.key === 'Escape') return annot ? setTool('browse') : closeReader();
     if (mod && (key === '=' || key === '+')) {
       event.preventDefault();
       return viewer?.zoomIn();
@@ -1667,8 +3506,7 @@ document.addEventListener('keydown', (event) => {
     $('search').select();
   } else if (mod && event.key === ',') {
     event.preventDefault();
-    ui.page = 'settings';
-    render();
+    openSettings();
   } else if (ui.page === 'library' && mod && event.key.toLowerCase() === 'a' && !typing && library) {
     event.preventDefault();
     shown.forEach((d) => selected.add(d.id));
@@ -1701,13 +3539,55 @@ $('sort').addEventListener('change', () => {
   prefs.set('sort', ui.sort);
   render();
 });
-for (const layout of ['grid', 'list']) {
+for (const layout of VIEW_CHOICES.layout) {
   $(`layout-${layout}`).addEventListener('click', () => {
     ui.layout = layout;
-    prefs.set('layout', layout);
     render();
   });
 }
+// The View menu: for this window; "Make default" keeps it (Settings → Library has the rest).
+$('view-menu').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-value]');
+  const key = button?.closest('[data-view-option]')?.dataset.viewOption;
+  if (!key || button.disabled) return;
+  ui[key] = button.dataset.value;
+  render();
+});
+$('view-make-default').addEventListener('click', () => {
+  for (const key of VIEW_OPTIONS) viewDefaults[key] = ui[key];
+  prefs.set('viewDefaults', viewDefaults);
+  render();
+});
+$('view-open-settings').addEventListener('click', () => {
+  $('view-menu').hidePopover();
+  openSettings('appearance', 'general');
+});
+// Settings → Library: the defaults. A change shows at once, as well as at the next start.
+$('library-defaults').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-value]');
+  const key = button?.closest('[data-view-default]')?.dataset.viewDefault;
+  if (!key) return;
+  viewDefaults[key] = button.dataset.value;
+  prefs.set('viewDefaults', viewDefaults);
+  if (key !== 'startView') ui[key] = button.dataset.value;
+  render();
+});
+// Settings → Appearance → General → Sidebar. The spacing is also the switch in the sidebar.
+$('sidebar-settings').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-value]');
+  const key = button?.closest('[data-sidebar-setting]')?.dataset.sidebarSetting;
+  if (!key || ui[key] === button.dataset.value) return;
+  ui[key] = button.dataset.value;
+  prefs.set(key, ui[key]);
+  render();
+});
+$('tree-lines').addEventListener('change', () => {
+  ui.treeLines = $('tree-lines').checked;
+  prefs.set('treeLines', ui.treeLines);
+  render();
+});
+$('pager-prev').addEventListener('click', () => turnPage(-1));
+$('pager-next').addEventListener('click', () => turnPage(1));
 $('select-all').addEventListener('change', () => {
   if ($('select-all').checked) shown.forEach((d) => selected.add(d.id));
   else shown.forEach((d) => selected.delete(d.id));
@@ -1739,16 +3619,60 @@ $('select-none').addEventListener('click', () => {
 });
 
 $('refresh').addEventListener('click', loadLibrary);
-$('nav-settings').addEventListener('click', () => {
-  closeReader();
-  ui.page = 'settings';
-  render();
+$('nav-settings').addEventListener('click', () => openSettings());
+$('tree-density').addEventListener('click', (event) => {
+  const density = event.target.closest('button[data-density]')?.dataset.density;
+  if (!density || density === ui.treeDensity) return;
+  ui.treeDensity = density;
+  prefs.set('treeDensity', density);
+  renderSidebar();
 });
-$('nav-about').addEventListener('click', () => {
-  closeReader();
-  ui.page = 'about';
-  render();
+$('folder-filter').addEventListener('input', (event) => {
+  ui.folderFilter = event.target.value;
+  renderSidebar();
 });
+$('folder-filter').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    const folder = firstFolderMatch();
+    if (!folder) return;
+    if (ui.folderNav === 'explorer') clearFolderFilter(); // the explorer then shows where it is
+    clearSearch();
+    setView({ kind: 'folder', id: folder.id });
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation(); // not the reader's or the page's Esc
+    if (event.target.value) {
+      event.target.value = '';
+      ui.folderFilter = '';
+      renderSidebar();
+    } else event.target.blur();
+  }
+});
+$('sidebar-toggle').addEventListener('click', toggleSidebar);
+
+/** The sidebar, full or folded into a strip of icons (⌘\ / Ctrl+\ switches). */
+function applySidebar() {
+  document.body.classList.toggle('sidebar-collapsed', ui.sidebarCollapsed);
+  const label = ui.sidebarCollapsed ? 'Show the sidebar' : 'Fold the sidebar into icons';
+  $('sidebar-toggle').setAttribute('aria-expanded', String(!ui.sidebarCollapsed));
+  $('sidebar-toggle').setAttribute('aria-label', label);
+  $('sidebar-toggle').title = `${label} (${MOD}\\)`;
+}
+
+function toggleSidebar() {
+  ui.sidebarCollapsed = !ui.sidebarCollapsed;
+  prefs.set('sidebarCollapsed', ui.sidebarCollapsed);
+  applySidebar();
+}
+applySidebar();
+$('nav-about').addEventListener('click', () => showPage('about'));
+
+function showPage(page) {
+  closeReader();
+  ui.page = page;
+  render();
+}
 for (const link of document.querySelectorAll('[data-link]')) {
   link.addEventListener('click', () => api.openLink(link.dataset.link));
 }
@@ -1776,8 +3700,7 @@ $('check').addEventListener('click', async () => {
   }
 });
 $('change-address').addEventListener('click', () => {
-  ui.page = 'settings';
-  render();
+  openSettings('tablet');
   $('address').focus();
 });
 
@@ -1906,8 +3829,9 @@ $('activity-dismiss').addEventListener('click', () => {
 
 api.themes().then((result) => {
   themes = result.themes ?? null;
+  themeGroups = result.groups ?? [];
   applyTheme();
-  if (current && ui.page === 'settings') renderAppearance();
+  renderAppearance();
 });
 api.getState().then(onState);
 api.onState(onState);

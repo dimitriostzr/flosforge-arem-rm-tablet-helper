@@ -104,6 +104,19 @@ class PdfView {
     return this.pages.length;
   }
 
+  /** Page n at 100% (where CSS px are PDF points): its element, size and rotation. */
+  pageInfo(n) {
+    const p = this.pages[n - 1];
+    return p ? { el: p.el, width: p.base.width, height: p.base.height, rotate: p.page.rotate } : null;
+  }
+
+  /** A spot on page n at 100%, from its top-left corner, in the PDF's own coordinates. */
+  toPdfPoint(n, x, y) {
+    const p = this.pages[n - 1];
+    p.viewport1 ??= p.page.getViewport({ scale: 1 });
+    return p.viewport1.convertToPdfPoint(x, y);
+  }
+
   /** The scale actually in use (fit width resolves to a number). */
   get scale() {
     return this.zoom === 'fit' ? this.#fitScale() : this.zoom;

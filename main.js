@@ -13,19 +13,24 @@ const path = require('node:path');
 const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, safeStorage, shell, systemPreferences } = require('electron');
 
 const { RemarkableClient, DEFAULT_BASE_URL, UPLOAD_TYPES, normalizeAddress } = require('./src/remarkable');
-const { exportDocuments, fetchPdf, savedCopy, savedCopies, savedFile, localLibrary } = require('./src/sync');
+const { exportDocuments, fetchPdf, savedCopies, savedFile, localLibrary, markGoneFromTablet } = require('./src/sync');
 const { sanitizeFileName } = require('./src/sanitize');
-const { Config, FLAGS } = require('./src/config');
+const { Config, FLAGS, SYNC_MINUTES } = require('./src/config');
+const vault = require('./src/vault');
+const { PlainStore, EncryptedStore, convertFolder } = require('./src/store');
+const applock = require('./src/applock');
 const { TextIndex } = require('./src/textindex');
 const { combinePdfs } = require('./src/combine');
-const { THEMES, themeById } = require('./src/themes');
+const { parseAnnotations, annotatePdf } = require('./src/annotate');
+const { THEMES, GROUPS, themeById } = require('./src/themes');
 const { SyncCancelledError, isCancelled, isNetworkError, describeError } = require('./src/errors');
 
 // Only while the window is open, and paused during downloads. Nothing is downloaded unless the
-// user clicks Download, or turned on "Download everything when the tablet connects".
+// user clicks Download, or turned on "Download everything when the tablet connects" or "Keep in
+// sync while connected".
 const STATUS_INTERVAL_MS = 3000;
 const { version: APP_VERSION } = require('./package.json');
 
@@ -60,16 +65,27 @@ let tabletThumbs = { supported: null, misses: 0 };
 
 const state = {
   status: 'checking', // 'checking' | 'ok' | 'busy' | 'offline' (see RemarkableClient.probe)
-  job: null, // { kind: 'download' | 'thumbnails' | 'upload', phase: 'listing' | 'downloading', current, total, name, stopping }
+  // { kind: 'download' | 'sync' | 'thumbnails' | 'upload' | 'combine' | 'encrypt' | 'decrypt',
+  //   phase: 'listing' | 'downloading' | 'combining' | 'converting', current, total, name, stopping }
+  job: null,
   reading: null, // { id, name, startedAt } while a note is exported for the reader
   lastResult: null, // { ok, summary?, error?, destination, at }
+  locked: false, // the app lock is showing
+  libraryStamp: 0, // goes up when "Keep in sync" finds the tablet's library changed
+  lastSyncAt: null, // when "Keep in sync" last checked the tablet
 };
+
+// The notes folder's encryption (see src/vault.js). header: its .arem-vault.json, null if the
+// folder isn't encrypted; folderKey/fileKey: while it's unlocked; error: a header that can't be
+// read (the folder is then treated as locked, never as unencrypted).
+let vaultState = { header: null, folderKey: null, fileKey: null, error: null };
 
 let mainWindow = null;
 let statusTimer = null;
 let jobAbort = null;
 let readAbort = null;
-const readablePaths = new Set(); // PDFs handed to the reader (the only ones it may open externally)
+// PDFs handed to the reader (the only ones it may read or open externally) -> the note's name.
+const readablePaths = new Map();
 let stopRequested = false;
 let quitConfirmed = false;
 
@@ -90,7 +106,7 @@ function snapshot() {
     isDefaultAddress: tabletAddress === DEFAULT_BASE_URL,
     destination: config?.destination ?? '',
     destinationDisplay: displayPath(config?.destination ?? ''),
-    appearance: config?.appearance ?? { mode: 'system', theme: 'ink' },
+    appearance: config?.appearance ?? { mode: 'system', theme: 'ink', darkPages: 'notebooks' },
     version: APP_VERSION,
     problem: state.status === 'ok' ? null : client.lastProblem ?? null, // why the last check failed
     showWelcome: config ? !config.data.welcomed : false,
@@ -98,9 +114,44 @@ function snapshot() {
     rmdocBackups: config?.rmdocBackups ?? false,
     keepVersions: config?.keepVersions ?? false,
     autoDownload: config?.autoDownload ?? false,
+    autoSync: config?.autoSync ?? false,
+    autoSyncMinutes: config?.autoSyncMinutes ?? 5,
+    syncMinutesChoices: SYNC_MINUTES,
+    lastSyncAt: state.lastSyncAt,
+    libraryStamp: state.libraryStamp,
     tablets: config?.tablets ?? [],
     tabletName: config?.tablets.find((t) => t.address === tabletAddress)?.name ?? null,
     reading: state.reading,
+    annotatedUploads: annotatedUploads.map(({ token, name, folder, status, error }) => ({ token, name, folder: folder.name, status, error })),
+    locked: state.locked,
+    lock: lockSnapshot(),
+    vault: vaultSnapshot(),
+  };
+}
+
+function lockSnapshot() {
+  const lock = config?.lock;
+  return {
+    enabled: Boolean(lock?.passcode),
+    touchId: Boolean(lock?.touchId && canTouchId()),
+    touchIdAvailable: canTouchId(),
+    idleMinutes: lock?.idleMinutes ?? 5,
+    onSleep: lock?.onSleep ?? true,
+    minPasscode: applock.MIN_PASSCODE,
+  };
+}
+
+function vaultSnapshot() {
+  const { header, folderKey, error } = vaultState;
+  return {
+    enabled: Boolean(header) || Boolean(error),
+    unlocked: Boolean(folderKey),
+    names: header?.names ?? null,
+    status: header?.status ?? null, // 'encrypting' | 'ready' | 'decrypting'
+    error,
+    remembered: Boolean(header && config?.rememberedKey(header.id)),
+    canRemember: canRemember(),
+    minPassword: vault.MIN_PASSWORD,
   };
 }
 
@@ -121,15 +172,127 @@ function setStatus(status) {
   console.log(`${new Date().toISOString()} Tablet ${status} at ${tabletAddress}${why}`);
   if (status === 'offline') autoDownloadArmed = true; // unplugged: the next connect counts again
   broadcast();
-  if (status === 'ok') maybeAutoDownload();
+  if (status === 'ok') {
+    if (flushAnnotatedUploads()) return; // the user asked for these; a download or sync waits its turn
+    maybeAutoDownload();
+    scheduleSync(SYNC_FIRST_DELAY_MS);
+  } else {
+    scheduleSync(); // stops it
+  }
 }
 
 /** Downloads everything once per connection, if that's turned on in Settings. */
 function maybeAutoDownload() {
-  if (!autoDownloadArmed || !config?.autoDownload || state.job || state.reading) return;
+  if (!autoDownloadArmed || !config?.autoDownload || state.job || state.reading || notesBlocked()) return;
   autoDownloadArmed = false;
   console.log('Tablet connected: downloading everything (Download everything when the tablet connects)');
-  runDownload({ all: true, skipUnchanged: config.skipUnchanged, auto: true });
+  launch(() => runDownload({ all: true, skipUnchanged: config.skipUnchanged, auto: true }));
+}
+
+// ---------------------------------------------------------------------------
+// Jobs, and "Keep in sync while connected"
+
+let currentJob = null; // the running job's promise
+
+/** Starts a job (one of the run*Job functions) and keeps its promise, to wait for it. */
+function launch(run) {
+  const job = run();
+  currentJob = job;
+  job.finally(() => {
+    if (currentJob === job) currentJob = null;
+  });
+  return job;
+}
+
+/**
+ * The user wants the tablet (open, download, upload…): a background sync gives way. Listing
+ * is abandoned; a notebook being downloaded is finished first (see Stop).
+ */
+async function yieldSync() {
+  if (state.job?.kind !== 'sync') return;
+  stopRequested = true;
+  if (state.job.phase === 'listing') jobAbort?.abort(new SyncCancelledError());
+  setJob({ ...state.job, stopping: true });
+  await currentJob?.catch(() => {});
+}
+
+const SYNC_FIRST_DELAY_MS = 5000; // after connecting, let the library load first
+const SYNC_RETRY_MS = 30000; // something else was running: try again soon
+let syncTimer = null;
+
+/** (Re)starts the sync timer: delayMs, or the interval from Settings. Stops it when it can't run. */
+function scheduleSync(delayMs) {
+  clearTimeout(syncTimer);
+  syncTimer = null;
+  if (!mainWindow || !config?.autoSync || state.status !== 'ok') return;
+  syncTimer = setTimeout(autoSync, delayMs ?? config.autoSyncMinutes * 60000);
+}
+
+async function autoSync() {
+  syncTimer = null;
+  if (!config.autoSync || state.status !== 'ok') return;
+  if (state.job || state.reading || notesBlocked()) return scheduleSync(SYNC_RETRY_MS);
+  await launch(() => runDownload({ all: true, skipUnchanged: true, auto: 'sync' }));
+  scheduleSync();
+}
+
+// What the window last got from tablet:library, or a sync listed since: { address, library, signature }.
+let latestLibrary = null;
+
+const librarySignature = (lib) =>
+  crypto
+    .createHash('sha1')
+    .update(JSON.stringify([lib.folders.map((f) => [f.id, f.name, f.parentId]), lib.docs.map((d) => [d.id, d.name, d.parentId, d.modified, d.favorite, d.fileType, d.lastPage])]))
+    .digest('hex');
+
+/** Keeps the library; with `notify`, tells the window if it changed (it then reloads it). */
+function rememberLibrary(lib, { notify = false } = {}) {
+  const signature = librarySignature(lib);
+  const changed = latestLibrary?.address === tabletAddress && latestLibrary.signature !== signature;
+  latestLibrary = { address: tabletAddress, library: lib, signature };
+  if (notify && changed) state.libraryStamp += 1;
+}
+
+/**
+ * After a full listing: notes downloaded here but deleted on the tablet leave the offline list
+ * (their PDFs stay). One at a time, and never while another job uses the notes folder; a
+ * download waits for it (see runDownload).
+ */
+let markingGone = Promise.resolve();
+let goneCheckAfterJob = null; // a listing that came in while a job had the notes folder
+const JOBS_OUTSIDE_NOTES = ['thumbnails', 'upload']; // these don't touch the saved notes' list
+
+function recordTabletNotes(lib, { inSync = false } = {}) {
+  markingGone = markingGone.then(async () => {
+    if (notesBlocked()) return;
+    if (state.job && !inSync && !JOBS_OUTSIDE_NOTES.includes(state.job.kind)) {
+      goneCheckAfterJob = lib; // setJob(null) runs it
+      return;
+    }
+    try {
+      const changed = await markGoneFromTablet(notesStore(), lib.docs.map((d) => d.id));
+      if (changed) console.log(`Saved notes no longer or again on the tablet: ${changed}`);
+    } catch (err) {
+      console.error('Could not note which saved notes left the tablet', err);
+    }
+  });
+  return markingGone;
+}
+
+/**
+ * The notes a sync should download: new on the tablet, changed since their copy here
+ * (modified, renamed or moved), or whose copy is gone. Notes without a modified date can't be
+ * compared, so a sync leaves them to Download.
+ */
+async function notesToSync(store, docs) {
+  const manifest = await store.loadManifest();
+  const current = await savedCopies(store, docs);
+  return docs.filter((d) => {
+    if (!d.modified) return false;
+    const entry = manifest.docs[d.id];
+    const sameFolders = JSON.stringify(entry?.folders ?? null) === JSON.stringify(d.folders);
+    return !current.has(d.id) || entry.name !== d.name || !sameFolders;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -172,25 +335,43 @@ function startStatusChecks() {
 function setJob(job) {
   state.job = job;
   broadcast();
+  if (!job) {
+    setImmediate(flushAnnotatedUploads); // after the job's own clean-up
+    if (goneCheckAfterJob) recordTabletNotes(goneCheckAfterJob);
+    goneCheckAfterJob = null;
+  }
 }
 
 /**
  * request: { all: true } for the whole tablet, or { targets: [{ type, id, name, folders,
- * modified }] } where a folder target means everything inside it.
+ * modified }] } where a folder target means everything inside it. auto: true for "Download
+ * everything when the tablet connects", 'sync' for "Keep in sync while connected" (lists the
+ * whole tablet, downloads only what's new or changed, and says nothing unless it saved
+ * something or something failed).
  */
 async function runDownload({ all, targets, skipUnchanged, auto = false }) {
   const destDir = config.destination;
+  const syncing = auto === 'sync';
   // The default (Google Drive or Documents) is fixed by the first download, so it can't move
   // later, e.g. on a day Google Drive isn't running, and split the downloads in two.
   if (!config.data.destination) await config.setDestination(destDir).catch(() => {});
   stopRequested = false;
   jobAbort = new AbortController();
   const signal = jobAbort.signal;
-  setJob({ kind: 'download', phase: 'listing', current: 0, total: 0, name: null, stopping: false });
+  setJob({ kind: syncing ? 'sync' : 'download', phase: 'listing', current: 0, total: 0, name: null, stopping: false });
 
   try {
+    const store = notesStore();
     const docs = [];
-    if (all) {
+    await markingGone;
+    if (syncing) {
+      const lib = await client.library(signal);
+      rememberLibrary(lib, { notify: true });
+      await recordTabletNotes(lib, { inSync: true });
+      docs.push(...(await notesToSync(store, lib.docs)));
+      state.lastSyncAt = Date.now();
+      if (!docs.length || stopRequested) return;
+    } else if (all) {
       docs.push(...(await client.listDocuments(signal)));
     } else {
       for (const target of targets) {
@@ -207,7 +388,7 @@ async function runDownload({ all, targets, skipUnchanged, auto = false }) {
 
     const summary = await exportDocuments({
       client,
-      destDir,
+      store,
       docs,
       signal,
       skipUnchanged,
@@ -216,11 +397,14 @@ async function runDownload({ all, targets, skipUnchanged, auto = false }) {
       shouldStop: () => stopRequested,
       onProgress: (progress) => setJob({ ...state.job, phase: 'downloading', ...progress }),
     });
-    console.log('Download finished', { ...summary, destination: destDir });
-    state.lastResult = { kind: 'download', ok: true, summary, destination: destDir, auto, at: Date.now() };
+    console.log(syncing ? 'Sync finished' : 'Download finished', { ...summary, destination: destDir });
+    if (!syncing || summary.downloaded || summary.failed.length) {
+      state.lastResult = { kind: 'download', ok: true, summary, destination: destDir, auto, at: Date.now() };
+    }
   } catch (err) {
-    if (!isCancelled(err)) {
-      console.error('Download failed', err);
+    // A sync that loses the tablet says nothing: the connection status shows that.
+    if (!isCancelled(err) && !(syncing && isNetworkError(err))) {
+      console.error(syncing ? 'Sync failed' : 'Download failed', err);
       state.lastResult = { kind: 'download', ok: false, error: describeError(err), summary: err.summary, destination: destDir, auto, at: Date.now() };
     }
   } finally {
@@ -242,7 +426,7 @@ async function runThumbnailJob(docs) {
   const summary = { total: docs.length, downloaded: 0, unchanged: 0, failed: [], stopped: false };
   setJob({ kind: 'thumbnails', phase: 'downloading', current: 0, total: docs.length, name: null, stopping: false });
   try {
-    const saved = await savedCopies(config.destination, docs).catch(() => new Map());
+    const saved = await savedHere(docs);
     for (const [index, doc] of docs.entries()) {
       if (stopRequested) {
         summary.stopped = true;
@@ -254,9 +438,7 @@ async function runThumbnailJob(docs) {
         continue;
       }
       try {
-        const { pdf, meta } = previewPaths(doc);
-        await fetchPdf({ client, id: doc.id, filePath: pdf, signal });
-        await fsp.writeFile(meta, JSON.stringify({ modified: doc.modified, name: doc.name }));
+        await fetchPreview(doc, signal);
         summary.downloaded += 1;
       } catch (err) {
         if (isCancelled(err)) throw err;
@@ -322,7 +504,7 @@ async function runUploadJob(files, folder) {
  * Resolves to [{ doc, file }] and fills `failed`; rejects if the tablet goes away.
  */
 async function pdfsFor(docs, { signal, failed, onNote = () => {} }) {
-  const saved = await savedCopies(config.destination, docs).catch(() => new Map());
+  const saved = await savedHere(docs);
   const found = [];
   for (const [index, doc] of docs.entries()) {
     if (stopRequested) break;
@@ -333,10 +515,7 @@ async function pdfsFor(docs, { signal, failed, onNote = () => {} }) {
       continue;
     }
     try {
-      const { pdf, meta } = previewPaths(doc);
-      await fetchPdf({ client, id: doc.id, filePath: pdf, signal });
-      await fsp.writeFile(meta, JSON.stringify({ modified: doc.modified, name: doc.name }));
-      found.push({ doc, file: pdf });
+      found.push({ doc, file: await fetchPreview(doc, signal) });
     } catch (err) {
       if (isCancelled(err)) throw err;
       if (isNetworkError(err) && !(await client.isReachable())) throw err;
@@ -369,7 +548,7 @@ async function runCombineJob(docs, outPath) {
     const { pages, failed } = await combinePdfs(
       parts.map(({ doc, file }) => ({ file, name: doc.name })),
       outPath,
-      { title: path.basename(outPath, '.pdf') }
+      { title: path.basename(outPath, '.pdf'), read: readNoteBytes }
     );
     summary.failed.push(...failed);
     summary.downloaded = parts.length - failed.length;
@@ -474,6 +653,52 @@ function uploadBlocked() {
   return null;
 }
 
+/**
+ * Annotated PDFs for the tablet ({ token, file, name, folder, status, error }), in the order
+ * they were saved. status: 'local' (kept on this computer only; can still be sent), 'waiting'
+ * (goes up as soon as the tablet is free), 'uploading', 'done' or 'failed'. The files live in
+ * the temp folder, so a copy that's still waiting is lost on quit (the close dialog says so).
+ */
+const annotatedUploads = [];
+
+/** Sends the waiting annotated PDFs for one folder, if the tablet is free; true if it started. */
+function flushAnnotatedUploads() {
+  const waiting = annotatedUploads.filter((u) => u.status === 'waiting');
+  if (!waiting.length || uploadBlocked()) return false;
+  const folder = waiting[0].folder;
+  const batch = waiting.filter((u) => u.folder.id === folder.id);
+  for (const u of batch) {
+    u.status = 'uploading';
+    u.error = null;
+  }
+  launch(async () => {
+    await runUploadJob(
+      batch.map((u) => u.file),
+      folder
+    );
+    const result = state.lastResult;
+    for (const u of batch) {
+      const failed = result?.kind === 'upload' && result.summary?.failed.find((f) => f.id === path.basename(u.file));
+      if (result?.kind === 'upload' && result.ok && !failed && !result.summary.stopped) u.status = 'done';
+      else if (result?.kind === 'upload' && result.summary?.stopped && !failed) u.status = 'local'; // Stop: the user sends it again
+      else {
+        u.status = 'failed';
+        u.error = failed?.error ?? (result?.kind === 'upload' ? result.error : null) ?? 'The upload was interrupted.';
+      }
+    }
+    broadcast();
+  });
+  return true;
+}
+
+/** Puts an annotated PDF in line for the tablet; it goes up now if the tablet is free. */
+function queueAnnotatedUpload(entry) {
+  entry.status = 'waiting';
+  entry.error = null;
+  broadcast();
+  flushAnnotatedUploads();
+}
+
 /** Validates what the page sent; returns a clean request or throws. */
 function parseDownloadRequest(request) {
   const skipUnchanged = request?.skipUnchanged !== false;
@@ -499,37 +724,55 @@ function parseDownloadRequest(request) {
 // Reading a note in the app
 
 /**
- * Finds or makes a PDF of one notebook for the in-app reader: the copy from an earlier
- * download if it's current, else a cached export, else a fresh export from the tablet.
+ * The reader's export cache: previews/<id>/<note name>.pdf (the file name shows in "Open in PDF
+ * app"), and note.json (its version). With the notes folder encrypted: note.pdf.arem, and the
+ * version is encrypted too (see writeCache).
  */
-/** The reader's export cache: previews/<id>/<note name>.pdf (the file name shows in "Open in PDF app"). */
 function previewPaths(doc) {
   const dir = path.join(app.getPath('userData'), 'previews', doc.id);
-  return {
-    pdf: path.join(dir, `${sanitizeFileName(String(doc.name).replace(/\.pdf$/i, ''))}.pdf`),
-    meta: path.join(dir, 'note.json'),
-  };
+  const name = cacheKey() ? `note.pdf${vault.SUFFIX}` : `${sanitizeFileName(String(doc.name).replace(/\.pdf$/i, ''))}.pdf`;
+  return { pdf: path.join(dir, name), meta: path.join(dir, 'note.json') };
 }
 
 /** The cached export of this version of the note, if there is one. */
 async function cachedPreview(doc) {
   const { pdf, meta } = previewPaths(doc);
-  const cached = await fsp
-    .readFile(meta, 'utf8')
-    .then(JSON.parse)
+  const cached = await readCache(meta)
+    .then((bytes) => JSON.parse(bytes.toString('utf8')))
     .catch(() => null);
   const current = cached && doc.modified && cached.modified === doc.modified && cached.name === doc.name;
   return current && (await fsp.stat(pdf).catch(() => null)) ? pdf : null;
 }
 
-async function openNote(doc) {
+/** Exports the note from the tablet into the reader's cache. Resolves to the PDF's path. */
+async function fetchPreview(doc, signal) {
   const { pdf, meta } = previewPaths(doc);
+  const key = cacheKey();
+  await fetchPdf({ client, id: doc.id, filePath: pdf, signal, seal: key ? { fileKey: key, tempDir: vaultTempDir() } : undefined });
+  await writeCache(meta, JSON.stringify({ modified: doc.modified, name: doc.name }));
+  return pdf;
+}
+
+/** Current saved copies of these notes (id -> file), or none if the folder can't be read. */
+async function savedHere(docs) {
+  try {
+    return await savedCopies(notesStore(), docs);
+  } catch {
+    return new Map();
+  }
+}
+
+/**
+ * Finds or makes a PDF of one notebook for the in-app reader: the copy from an earlier
+ * download if it's current, else a cached export, else a fresh export from the tablet.
+ */
+async function openNote(doc) {
   const ready = (file, source) => {
-    readablePaths.add(file);
-    return { url: pathToFileURL(file).href, path: file, source };
+    readablePaths.set(file, doc.name);
+    return { path: file, source };
   };
 
-  const saved = await savedCopy(config.destination, doc).catch(() => null);
+  const saved = (await savedHere([doc])).get(doc.id);
   if (saved) return ready(saved, 'saved');
   const cached = await cachedPreview(doc);
   if (cached) return ready(cached, 'cache');
@@ -540,9 +783,7 @@ async function openNote(doc) {
   state.reading = { id: doc.id, name: doc.name, startedAt: Date.now() };
   broadcast();
   try {
-    await fetchPdf({ client, id: doc.id, filePath: pdf, signal: controller.signal });
-    await fsp.writeFile(meta, JSON.stringify({ modified: doc.modified, name: doc.name }));
-    return ready(pdf, 'tablet');
+    return ready(await fetchPreview(doc, controller.signal), 'tablet');
   } catch (err) {
     if (isCancelled(err)) return { cancelled: true };
     console.error('Opening note failed', err);
@@ -553,6 +794,7 @@ async function openNote(doc) {
       state.reading = null;
       broadcast();
       checkStatus();
+      flushAnnotatedUploads();
     }
   }
 }
@@ -562,19 +804,23 @@ async function openNote(doc) {
  * `outdated` when the tablet last listed another version than the copy's.
  */
 async function openNoteOffline(doc) {
-  let found = await savedFile(config.destination, doc.id).catch(() => null);
+  let found = null;
+  try {
+    found = await savedFile(notesStore(), doc.id);
+  } catch {
+    // can't read the folder: try the reader's cache
+  }
   if (!found) {
     const { pdf, meta } = previewPaths(doc);
-    const cached = await fsp
-      .readFile(meta, 'utf8')
-      .then(JSON.parse)
+    const cached = await readCache(meta)
+      .then((bytes) => JSON.parse(bytes.toString('utf8')))
       .catch(() => null);
     if (cached && (await fsp.stat(pdf).catch(() => null))) found = { file: pdf, modified: cached.modified ?? null };
   }
   if (!found) return { error: 'it isn’t saved on this computer, and the tablet is not connected' };
-  readablePaths.add(found.file);
+  readablePaths.set(found.file, doc.name);
   const outdated = Boolean(doc.modified && found.modified && doc.modified !== found.modified);
-  return { url: pathToFileURL(found.file).href, path: found.file, source: 'saved', outdated };
+  return { path: found.file, source: 'saved', outdated };
 }
 
 // ---------------------------------------------------------------------------
@@ -592,7 +838,7 @@ const TABLET_THUMB_TYPES = ['png', 'jpeg', 'webp'];
 async function tabletThumbFile(doc) {
   for (const type of TABLET_THUMB_TYPES) {
     const file = `${thumbBase(doc)}-tablet.${type}`;
-    if (await fsp.stat(file).catch(() => null)) return file;
+    if (await cacheExists(file)) return file;
   }
   return null;
 }
@@ -606,28 +852,27 @@ async function tabletThumbFile(doc) {
  * Notes with none of these are left out.
  */
 async function localNotes(docs) {
-  const saved = await savedCopies(config.destination, docs).catch(() => new Map());
+  const saved = await savedHere(docs);
   const notes = {};
   await Promise.all(
     docs.map(async (doc) => {
       if (!doc.modified) return; // no way to tell versions apart
       const base = thumbBase(doc);
       const note = {};
-      const meta = await fsp
-        .readFile(`${base}.json`, 'utf8')
-        .then(JSON.parse)
+      const meta = await readCache(`${base}.json`)
+        .then((bytes) => JSON.parse(bytes.toString('utf8')))
         .catch(() => null);
-      if (meta && (await fsp.stat(`${base}.webp`).catch(() => null))) {
-        Object.assign(note, { thumb: pathToFileURL(`${base}.webp`).href, pages: meta.pages ?? null });
+      if (meta && (await cacheExists(`${base}.webp`))) {
+        Object.assign(note, { thumb: cacheUrl(`${base}.webp`), pages: meta.pages ?? null });
       } else {
         const fromTablet = await tabletThumbFile(doc);
-        if (fromTablet) Object.assign(note, { thumb: pathToFileURL(fromTablet).href, tablet: true });
+        if (fromTablet) Object.assign(note, { thumb: cacheUrl(fromTablet), tablet: true });
       }
       note.indexed = await textIndex.has(doc);
       if (!note.pages || !note.indexed) {
         const pdf = saved.get(doc.id) ?? (await cachedPreview(doc));
         if (pdf) {
-          readablePaths.add(pdf);
+          readablePaths.set(pdf, doc.name);
           note.pdf = pdf;
         }
       }
@@ -662,8 +907,8 @@ async function fetchTabletThumbnails(docs) {
       tabletThumbs.supported = true;
       await dropStaleThumbnails(doc);
       const file = `${thumbBase(doc)}-tablet.${type}`;
-      await fsp.writeFile(file, bytes);
-      thumbs[doc.id] = pathToFileURL(file).href;
+      await writeCache(file, bytes);
+      thumbs[doc.id] = cacheUrl(file);
     } catch (err) {
       // A hiccup (timeout, 408, dropped connection) isn't a missing thumbnail: try again later.
       if (isNetworkError(err)) return { thumbs, failed, paused: true };
@@ -684,9 +929,300 @@ async function saveThumbnail(doc, image, pages) {
   const base = thumbBase(doc);
   await fsp.mkdir(thumbDir(), { recursive: true });
   await dropStaleThumbnails(doc);
-  await fsp.writeFile(`${base}.webp`, image);
-  await fsp.writeFile(`${base}.json`, JSON.stringify({ pages, name: doc.name }));
-  return { thumb: pathToFileURL(`${base}.webp`).href, pages };
+  await writeCache(`${base}.webp`, image);
+  await writeCache(`${base}.json`, JSON.stringify({ pages, name: doc.name }));
+  return { thumb: cacheUrl(`${base}.webp`), pages };
+}
+
+// ---------------------------------------------------------------------------
+// Encrypting the notes folder (see src/vault.js and src/store.js)
+
+const CACHE_SCHEME = 'arem-cache'; // encrypted thumbnails, decrypted for the window on request
+const vaultTempDir = () => path.join(app.getPath('userData'), 'vault-tmp'); // downloads before they're encrypted
+const openTempDir = () => path.join(app.getPath('temp'), 'FlosForge ArEm Buddy'); // decrypted copies for "Open in PDF app"
+
+class VaultLockedError extends Error {
+  constructor(message = 'Unlock the encrypted notes folder first') {
+    super(message);
+    this.name = 'VaultLockedError';
+  }
+}
+
+/** Why notes can't be read or saved right now, or null. */
+function notesBlocked() {
+  const { header, folderKey, error } = vaultState;
+  if (error) return `The notes folder's encryption can't be read (${error}).`;
+  if (!header) return null;
+  if (!folderKey) return 'Unlock the encrypted notes folder first.';
+  if (header.status !== 'ready' && !['encrypt', 'decrypt'].includes(state.job?.kind)) {
+    return header.status === 'encrypting'
+      ? 'Encrypting the notes folder hasn’t finished. Try again in Settings → Encryption.'
+      : 'Decrypting the notes folder hasn’t finished. Try again in Settings → Encryption.';
+  }
+  return null;
+}
+
+/** The store the notes are saved in (see src/store.js). Throws while they can't be used. */
+function notesStore() {
+  const { header, folderKey, error } = vaultState;
+  if (error) throw new VaultLockedError(`The notes folder's encryption can't be read (${error})`);
+  if (!header) return new PlainStore(config.destination);
+  if (!folderKey) throw new VaultLockedError();
+  if (header.status !== 'ready') throw new VaultLockedError('The notes folder is still being encrypted or decrypted');
+  return new EncryptedStore(config.destination, { folderKey, names: header.names, tempDir: vaultTempDir() });
+}
+
+/** The key for the app's caches of note content, while the notes folder is encrypted and unlocked. */
+const cacheKey = () => (vaultState.header && vaultState.fileKey) || null;
+
+/** Writes a cache file: encrypted (file + .arem) while the notes folder is encrypted. */
+async function writeCache(file, data) {
+  const key = cacheKey();
+  const bytes = Buffer.isBuffer(data) || data instanceof Uint8Array ? Buffer.from(data) : Buffer.from(String(data));
+  await fsp.writeFile(key ? `${file}${vault.SUFFIX}` : file, key ? vault.seal(key, bytes) : bytes);
+}
+
+async function readCache(file) {
+  const key = cacheKey();
+  return key ? vault.open(key, await fsp.readFile(`${file}${vault.SUFFIX}`)) : fsp.readFile(file);
+}
+
+const cacheExists = async (file) => Boolean(await fsp.stat(cacheKey() ? `${file}${vault.SUFFIX}` : file).catch(() => null));
+
+/** What the window loads a cached thumbnail from. */
+function cacheUrl(file) {
+  return cacheKey() ? `${CACHE_SCHEME}://thumb/${encodeURIComponent(path.basename(file))}` : pathToFileURL(file).href;
+}
+
+/** Serves arem-cache://thumb/<name>: an encrypted thumbnail, decrypted. */
+async function serveCache(request) {
+  const url = new URL(request.url);
+  const name = decodeURIComponent(url.pathname.slice(1));
+  const key = cacheKey();
+  const type = { webp: 'image/webp', png: 'image/png', jpeg: 'image/jpeg' }[name.split('.').pop()];
+  if (state.locked || !key || url.hostname !== 'thumb' || !/^[\w-]+\.(webp|png|jpeg)$/.test(name)) return new Response(null, { status: 403 });
+  try {
+    const bytes = vault.open(key, await fsp.readFile(path.join(thumbDir(), `${name}${vault.SUFFIX}`)));
+    return new Response(bytes, { headers: { 'content-type': type, 'cache-control': 'no-store' } });
+  } catch {
+    return new Response(null, { status: 404 });
+  }
+}
+
+/** A note's bytes for the reader: decrypted if the file is encrypted. */
+async function readNoteBytes(file) {
+  const bytes = await fsp.readFile(file);
+  if (!vault.isSealed(bytes)) return bytes;
+  const key = cacheKey();
+  if (!key) throw new VaultLockedError();
+  return vault.open(key, bytes);
+}
+
+/**
+ * The caches hold note content (exports, thumbnails, text): they're encrypted while the notes
+ * folder is. Switching between that and unencrypted (or another encrypted folder) empties them;
+ * they're made again as notes are opened.
+ */
+async function syncCacheMode() {
+  const { header, folderKey } = vaultState;
+  if (header && !folderKey) return; // wait for the password
+  const mode = header ? `vault:${header.id}` : 'plain';
+  const key = cacheKey();
+  textIndex.setCodec(key ? { suffix: vault.SUFFIX, encode: (b) => vault.seal(key, b), decode: (b) => vault.open(key, b) } : null);
+  if ((config.data.cacheMode ?? 'plain') === mode) return; // (none recorded: plain, as before encryption existed)
+  console.log(`Emptying the caches (${config.data.cacheMode ?? 'plain'} -> ${mode})`);
+  const userData = app.getPath('userData');
+  await Promise.all(['previews', 'thumbnails', 'text'].map((dir) => fsp.rm(path.join(userData, dir), { recursive: true, force: true })));
+  textIndex.setCodec(textIndex.codec); // forget what was loaded
+  readablePaths.clear();
+  config.data.cacheMode = mode;
+  await config.save();
+}
+
+// Whether the system keychain can keep the key. Asking safeStorage itself would touch the
+// keychain (and can block on a prompt), so only Linux, where it may have no keyring, is checked
+// here; safeStorage is used only once the user asks to remember the password.
+const canRemember = () => {
+  if (process.platform !== 'linux') return true;
+  try {
+    return !['basic_text', 'unknown'].includes(safeStorage.getSelectedStorageBackend());
+  } catch {
+    return false;
+  }
+};
+
+async function rememberKey(remember) {
+  const { header, folderKey } = vaultState;
+  if (!header) return;
+  if (remember && folderKey && canRemember()) {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error('This computer’s keychain isn’t available to keep the password');
+    await config.setRememberedKey(header.id, safeStorage.encryptString(folderKey.toString('base64')).toString('base64'));
+  } else {
+    await config.setRememberedKey(header.id, null);
+  }
+}
+
+/** Uses this folder key from now on; finishes an interrupted encrypt/decrypt. */
+async function useFolderKey(folderKey) {
+  vaultState.folderKey = folderKey;
+  vaultState.fileKey = vault.subkeys(folderKey).files;
+  await syncCacheMode();
+  resumeConversion();
+}
+
+/**
+ * Reads the save-to folder's encryption: none, or locked until the password is given (or a
+ * key remembered on this computer opens it). keepKey: the key in use, if it's for this folder.
+ */
+async function loadVault({ keepKey = null } = {}) {
+  vaultState = { header: null, folderKey: null, fileKey: null, error: null };
+  try {
+    vaultState.header = await vault.readVault(config.destination);
+  } catch (err) {
+    vaultState.error = describeError(err);
+    console.error('Notes folder encryption unreadable', err);
+    return;
+  }
+  const { header } = vaultState;
+  if (!header) return syncCacheMode();
+  if (keepKey) return useFolderKey(keepKey);
+  const remembered = config.rememberedKey(header.id);
+  if (remembered && canRemember()) {
+    try {
+      const folderKey = Buffer.from(safeStorage.decryptString(Buffer.from(remembered, 'base64')), 'base64');
+      // The right key opens the manifest (or there's none yet).
+      if (header.status === 'ready') await new EncryptedStore(config.destination, { folderKey, names: header.names, tempDir: vaultTempDir() }).loadManifest();
+      return useFolderKey(folderKey);
+    } catch (err) {
+      console.error('The remembered key does not open the notes folder', err);
+      await config.setRememberedKey(header.id, null);
+    }
+  }
+}
+
+/** With an interrupted encrypt or decrypt, and the key, finishes it. */
+function resumeConversion() {
+  const { header, folderKey } = vaultState;
+  if (!header || !folderKey || header.status === 'ready' || state.job) return;
+  launch(() => runConvertJob(header.status === 'encrypting' ? 'encrypt' : 'decrypt'));
+}
+
+/** Encrypts (or decrypts) every note saved in the folder, then marks the folder done. */
+async function runConvertJob(kind) {
+  const destDir = config.destination;
+  const { header, folderKey } = vaultState;
+  const encrypted = new EncryptedStore(destDir, { folderKey, names: header.names, tempDir: vaultTempDir() });
+  const plain = new PlainStore(destDir);
+  const [from, to] = kind === 'encrypt' ? [plain, encrypted] : [encrypted, plain];
+  const result = { kind, destination: destDir };
+  setJob({ kind, phase: 'converting', current: 0, total: 0, name: null, stopping: false });
+  try {
+    await fsp.mkdir(destDir, { recursive: true });
+    const done = await convertFolder({ from, to, onProgress: (p) => setJob({ ...state.job, ...p }) });
+    const summary = { total: done.total, downloaded: done.converted, unchanged: 0, failed: done.failed.map((f) => ({ id: f.name, ...f })), stopped: false };
+    if (done.failed.length) {
+      const verb = kind === 'encrypt' ? 'encrypted' : 'decrypted';
+      state.lastResult = { ...result, ok: false, error: `${done.failed.length} of ${done.total} files couldn’t be ${verb}; close any app using them and try again`, summary, at: Date.now() };
+      return;
+    }
+    if (kind === 'encrypt') {
+      vaultState.header = { ...header, status: 'ready' };
+      await vault.writeVault(destDir, vaultState.header);
+    } else {
+      await vault.removeVault(destDir);
+      await config.setRememberedKey(header.id, null);
+      vaultState = { header: null, folderKey: null, fileKey: null, error: null };
+      await syncCacheMode();
+    }
+    console.log(`Notes folder ${kind}ed`, { ...summary, destination: destDir });
+    state.lastResult = { ...result, ok: true, summary, at: Date.now() };
+  } catch (err) {
+    console.error(`Could not ${kind} the notes folder`, err);
+    state.lastResult = { ...result, ok: false, error: describeError(err), summary: null, at: Date.now() };
+  } finally {
+    setJob(null);
+  }
+}
+
+async function enableEncryption(password, names, remember) {
+  if (vaultState.header || vaultState.error) throw new Error('The notes folder is already encrypted');
+  vault.checkPassword(password);
+  const destDir = config.destination;
+  if (!config.data.destination) await config.setDestination(destDir); // fix the default here, like a download
+  const { header, folderKey } = await vault.createVault(password, names);
+  await vault.writeVault(destDir, header);
+  vaultState = { header, folderKey, fileKey: vault.subkeys(folderKey).files, error: null };
+  await rememberKey(remember === true);
+  await useFolderKey(folderKey); // starts encrypting
+  broadcast();
+}
+
+async function disableEncryption(password) {
+  const { header } = vaultState;
+  if (!header) throw new Error('The notes folder isn’t encrypted');
+  const folderKey = await vault.unlockVault(header, password);
+  vaultState.header = { ...header, status: 'decrypting' };
+  await vault.writeVault(config.destination, vaultState.header);
+  vaultState.folderKey = folderKey;
+  vaultState.fileKey = vault.subkeys(folderKey).files;
+  resumeConversion();
+  broadcast();
+}
+
+// ---------------------------------------------------------------------------
+// App lock: a passcode (and Touch ID) between the window and the notes. See src/applock.js.
+
+const lockThrottle = new applock.Throttle();
+const IDLE_CHECK_MS = 15000;
+let idleTimer = null;
+
+// Asked once (at startup): the window's state is sent often.
+let touchIdAvailable = null;
+const canTouchId = () => {
+  if (touchIdAvailable === null && app.isReady()) {
+    try {
+      touchIdAvailable = IS_MAC && systemPreferences.canPromptTouchID();
+    } catch {
+      touchIdAvailable = false;
+    }
+  }
+  return Boolean(touchIdAvailable);
+};
+const lockEnabled = () => Boolean(config?.lock.passcode);
+
+function lockApp(reason) {
+  if (!lockEnabled() || state.locked) return;
+  state.locked = true;
+  pngExport = null;
+  console.log(`Locked (${reason})`);
+  broadcast();
+}
+
+function unlockApp() {
+  state.locked = false;
+  lockThrottle.succeeded();
+  broadcast();
+}
+
+/** Locks after the computer has been idle for the minutes set in Settings. */
+function startIdleChecks() {
+  clearInterval(idleTimer);
+  idleTimer = setInterval(() => {
+    const minutes = config?.lock.idleMinutes;
+    if (lockEnabled() && !state.locked && minutes > 0 && powerMonitor.getSystemIdleTime() >= minutes * 60) lockApp('idle');
+  }, IDLE_CHECK_MS);
+}
+
+function lockOnSleep() {
+  if (config?.lock.onSleep) lockApp('computer locked or asleep');
+}
+
+async function checkLockPasscode(passcode) {
+  const wait = lockThrottle.wait();
+  if (wait) return { error: `Too many wrong tries. Try again in ${Math.ceil(wait / 1000)} seconds.`, wait };
+  if (await applock.verifyPasscode(passcode, config.lock.passcode)) return null;
+  lockThrottle.failed();
+  return { error: 'Wrong passcode.', wait: lockThrottle.wait() };
 }
 
 // ---------------------------------------------------------------------------
@@ -758,6 +1294,7 @@ function createMainWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null;
     clearTimeout(statusTimer);
+    scheduleSync(); // stops it: nothing runs without the window
   });
   mainWindow.loadFile(path.join(RENDERER_DIR, 'app.html')).catch(() => {});
   startStatusChecks();
@@ -765,7 +1302,26 @@ function createMainWindow() {
 
 /** Closing mid-download interrupts the tablet's export, which can leave it busy for minutes. */
 function confirmCloseDuringDownload(event) {
-  if (!state.job || quitConfirmed) return;
+  if (quitConfirmed) return;
+  const waiting = annotatedUploads.filter((u) => u.status === 'waiting');
+  if (!state.job && waiting.length) {
+    event.preventDefault();
+    const choice = dialog.showMessageBoxSync(mainWindow, {
+      type: 'warning',
+      buttons: ['Keep Open', 'Quit Anyway'],
+      defaultId: 0,
+      cancelId: 0,
+      message: waiting.length === 1 ? `“${waiting[0].name}” hasn’t been uploaded yet.` : `${waiting.length} annotated PDFs haven’t been uploaded yet.`,
+      detail: 'They upload as soon as the tablet is connected. Quitting now discards them, apart from any copy you kept on this computer.',
+    });
+    if (choice === 1) {
+      quitConfirmed = true;
+      app.quit();
+    }
+    return;
+  }
+  // Encrypting or decrypting picks up where it left off next time: no need to ask.
+  if (!state.job || ['encrypt', 'decrypt'].includes(state.job.kind)) return;
   event.preventDefault();
   const choice = dialog.showMessageBoxSync(mainWindow, {
     type: 'warning',
@@ -800,9 +1356,22 @@ async function chooseDestination(parentWindow) {
     properties: ['openDirectory', 'createDirectory'],
   });
   if (canceled || !filePaths[0]) return {};
+  if (state.job) return { error: 'Wait for the current job to finish.' };
+  const before = { ...vaultState };
   await config.setDestination(filePaths[0]);
+  // Encryption moves along: a folder that isn't encrypted yet gets the same password.
+  let carried = false;
+  if (before.header?.status === 'ready' && before.folderKey) {
+    const existing = await vault.readVault(filePaths[0]).catch(() => 'unreadable');
+    if (existing === null) {
+      await vault.writeVault(filePaths[0], { ...before.header, status: 'encrypting' });
+      carried = true;
+    }
+  }
+  const sameVault = carried || (before.header && (await vault.readVault(filePaths[0]).catch(() => null))?.id === before.header.id);
+  await loadVault({ keepKey: sameVault ? before.folderKey : null });
   broadcast();
-  return {};
+  return { encrypted: Boolean(vaultState.header), carried };
 }
 
 /** Switches to a new tablet address and re-checks the connection there. */
@@ -821,10 +1390,31 @@ function applyTabletAddress(address) {
 // ---------------------------------------------------------------------------
 // IPC (from the app's own pages only)
 
+// While the app is locked, only these answer.
+const OPEN_WHILE_LOCKED = new Set(['state:get', 'themes:list', 'lock:unlock', 'lock:touchid', 'lock:forgot']);
+// These read or write notes on this computer: not while the encrypted notes folder is locked.
+const NEEDS_NOTES = new Set([
+  'local:library',
+  'download:start',
+  'notes:local',
+  'thumbs:save',
+  'thumbs:fetch',
+  'thumbs:tablet',
+  'note:open',
+  'note:read',
+  'note:external',
+  'text:save',
+  'text:search',
+  'combine:start',
+]);
+
 function handle(channel, fn) {
   ipcMain.handle(channel, async (event, ...args) => {
     const url = event.senderFrame?.url ?? '';
     if (!url.startsWith(RENDERER_URL)) throw new Error(`Blocked IPC "${channel}" from ${url || 'unknown sender'}`);
+    if (state.locked && !OPEN_WHILE_LOCKED.has(channel)) return { error: 'FlosForge ArEm Buddy is locked.', locked: true };
+    const blocked = NEEDS_NOTES.has(channel) && notesBlocked();
+    if (blocked) return { error: blocked, vaultLocked: true };
     try {
       return await fn(event, ...args);
     } catch (err) {
@@ -837,9 +1427,14 @@ function registerIpc() {
   handle('state:get', () => snapshot());
   handle('connection:check', async () => ({ status: await checkStatus() }));
 
-  handle('tablet:library', async () => {
+  // cached: what a sync just listed, if it's of this tablet (else it's listed now).
+  handle('tablet:library', async (_event, cached) => {
+    if (cached === true && latestLibrary?.address === tabletAddress) return { library: latestLibrary.library };
     try {
-      return { library: await client.library() };
+      const library = await client.library();
+      rememberLibrary(library);
+      recordTabletNotes(library); // in the background; the window needn't wait
+      return { library };
     } catch (err) {
       checkStatus();
       return { error: describeError(err) };
@@ -847,13 +1442,15 @@ function registerIpc() {
   });
 
   // The notes saved in the save-to folder, for browsing them while no tablet is connected.
-  handle('local:library', async () => ({ library: await localLibrary(config.destination) }));
+  handle('local:library', async () => ({ library: await localLibrary(notesStore()) }));
 
-  handle('download:start', (_event, request) => {
+  handle('download:start', async (_event, request) => {
+    const clean = parseDownloadRequest(request);
+    await yieldSync();
     if (state.job) return { error: 'A download is already running.' };
     if (state.reading) return { error: 'Wait for the note you opened to finish exporting.' };
     if (state.status !== 'ok') return { error: 'The tablet is not connected.' };
-    runDownload({ ...parseDownloadRequest(request), skipUnchanged: config.skipUnchanged }); // progress arrives via 'state'
+    launch(() => runDownload({ ...clean, skipUnchanged: config.skipUnchanged })); // progress arrives via 'state'
     return { started: true };
   });
 
@@ -874,6 +1471,7 @@ function registerIpc() {
   handle('note:open', async (_event, doc) => {
     const valid = isNoteId(doc?.id) && typeof doc.name === 'string' && doc.name.length < 1000;
     if (!valid) throw new Error('Bad note');
+    await yieldSync();
     if (state.job) return { error: 'Wait for the download to finish.' };
     const clean = { id: doc.id, name: doc.name, modified: typeof doc.modified === 'string' ? doc.modified : null };
     return state.status === 'ok' ? openNote(clean) : openNoteOffline(clean);
@@ -887,16 +1485,26 @@ function registerIpc() {
   // The reader renders the PDF itself (pdf.js), so it needs the bytes.
   handle('note:read', async (_event, file) => {
     if (!readablePaths.has(file)) throw new Error('Unknown file');
-    return { bytes: new Uint8Array(await fsp.readFile(file)) };
+    return { bytes: new Uint8Array(await readNoteBytes(file)) };
   });
 
+  // An encrypted note opens as a decrypted copy in the temp folder, deleted when the app quits.
   handle('note:external', async (_event, file) => {
     if (!readablePaths.has(file)) throw new Error('Unknown file');
-    const error = await shell.openPath(file);
+    let target = file;
+    if (await vault.isSealedFile(file)) {
+      const key = cacheKey();
+      if (!key) throw new VaultLockedError();
+      const name = sanitizeFileName(String(readablePaths.get(file) ?? 'Note').replace(/\.pdf$/i, '')) || 'Note';
+      await fsp.mkdir(openTempDir(), { recursive: true });
+      target = path.join(openTempDir(), `${name}.pdf`);
+      await vault.openFile(key, file, target);
+    }
+    const error = await shell.openPath(target);
     return error ? { error } : {};
   });
 
-  handle('themes:list', () => ({ themes: THEMES }));
+  handle('themes:list', () => ({ themes: THEMES, groups: GROUPS }));
 
   handle('welcome:done', async () => {
     config.data.welcomed = true;
@@ -963,7 +1571,151 @@ function registerIpc() {
   handle('settings:flag', async (_event, name, value) => {
     if (!FLAGS.includes(name)) throw new Error('Unknown setting');
     await config.setFlag(name, value === true);
+    if (name === 'autoSync') scheduleSync(SYNC_FIRST_DELAY_MS);
     broadcast();
+    return {};
+  });
+
+  handle('settings:sync-minutes', async (_event, minutes) => {
+    await config.setAutoSyncMinutes(Number(minutes));
+    scheduleSync();
+    broadcast();
+    return {};
+  });
+
+  // ---- Encryption of the notes folder
+
+  handle('vault:enable', async (_event, password, names, remember) => {
+    await yieldSync();
+    if (state.job) return { error: 'Wait for the current job to finish.' };
+    await enableEncryption(password, names, remember);
+    return { started: true };
+  });
+
+  handle('vault:unlock', async (_event, password, remember) => {
+    const { header, folderKey } = vaultState;
+    if (!header) return {};
+    const key = await vault.unlockVault(header, password);
+    if (!folderKey) await useFolderKey(key);
+    if (remember === true || remember === false) await rememberKey(remember);
+    broadcast();
+    return {};
+  });
+
+  handle('vault:disable', async (_event, password) => {
+    await yieldSync();
+    if (state.job) return { error: 'Wait for the current job to finish.' };
+    await disableEncryption(password);
+    return { started: true };
+  });
+
+  handle('vault:change-password', async (_event, current, next) => {
+    const { header } = vaultState;
+    if (!header) throw new Error('The notes folder isn’t encrypted');
+    const folderKey = await vault.unlockVault(header, current);
+    vaultState.header = await vault.rewrapVault(vaultState.header, folderKey, next);
+    await vault.writeVault(config.destination, vaultState.header);
+    broadcast();
+    return {};
+  });
+
+  // Remember the key on this computer (system keychain), or forget it.
+  handle('vault:remember', async (_event, remember) => {
+    if (!vaultState.folderKey) throw new VaultLockedError();
+    await rememberKey(remember === true);
+    broadcast();
+    return {};
+  });
+
+  handle('vault:retry', async () => {
+    await yieldSync();
+    if (state.job) return { error: 'Wait for the current job to finish.' };
+    if (vaultState.error) await loadVault();
+    resumeConversion();
+    broadcast();
+    return {};
+  });
+
+  // ---- App lock
+
+  handle('lock:unlock', async (_event, passcode) => {
+    if (!state.locked) return {};
+    const failed = await checkLockPasscode(passcode);
+    if (failed) return failed;
+    unlockApp();
+    return {};
+  });
+
+  handle('lock:touchid', async () => {
+    if (!state.locked) return {};
+    if (!config.lock.touchId || !canTouchId()) return { error: 'Touch ID isn’t available.' };
+    try {
+      await systemPreferences.promptTouchID('unlock FlosForge ArEm Buddy');
+    } catch {
+      return { cancelled: true };
+    }
+    unlockApp();
+    return {};
+  });
+
+  // Forgot the passcode: the notes folder's encryption password removes the lock (and unlocks
+  // the folder). Without encryption, the lock is removed by editing config.json.
+  handle('lock:forgot', async (_event, password) => {
+    const { header, folderKey } = vaultState;
+    if (!header) return { error: 'no-vault', configFile: config.file };
+    const wait = lockThrottle.wait();
+    if (wait) return { error: `Too many wrong tries. Try again in ${Math.ceil(wait / 1000)} seconds.` };
+    let key;
+    try {
+      key = await vault.unlockVault(header, password);
+    } catch (err) {
+      lockThrottle.failed();
+      throw err;
+    }
+    await config.setLock({ passcode: null });
+    if (!folderKey) await useFolderKey(key);
+    unlockApp();
+    return { removed: true };
+  });
+
+  handle('lock:set', async (_event, passcode, current) => {
+    if (config.lock.passcode) {
+      const failed = await checkLockPasscode(current);
+      if (failed) return failed;
+    }
+    await config.setLock({ passcode: await applock.hashPasscode(passcode) });
+    broadcast();
+    return {};
+  });
+
+  handle('lock:disable', async (_event, passcode) => {
+    const failed = await checkLockPasscode(passcode);
+    if (failed) return failed;
+    await config.setLock({ passcode: null });
+    broadcast();
+    return {};
+  });
+
+  handle('lock:settings', async (_event, change) => {
+    const clean = {};
+    if (typeof change?.touchId === 'boolean') clean.touchId = change.touchId && canTouchId();
+    if (typeof change?.onSleep === 'boolean') clean.onSleep = change.onSleep;
+    if (change && 'idleMinutes' in change) clean.idleMinutes = Number(change.idleMinutes);
+    if (clean.touchId) {
+      // Check it works (and that it's the user) before relying on it.
+      try {
+        await systemPreferences.promptTouchID('use Touch ID to unlock FlosForge ArEm Buddy');
+      } catch {
+        return { cancelled: true };
+      }
+    }
+    await config.setLock(clean);
+    broadcast();
+    return {};
+  });
+
+  handle('lock:now', () => {
+    lockApp('locked from the window');
     return {};
   });
 
@@ -980,13 +1732,17 @@ function registerIpc() {
   });
 
   handle('tablets:use', async (_event, address) => {
+    await yieldSync();
     if (state.job) return { error: 'Wait for the download to finish.' };
     if (!config.tablets.some((t) => t.address === address)) throw new Error('Unknown tablet');
     applyTabletAddress(await config.setTabletAddress(address));
     return {};
   });
 
-  handle('tablet:log', (event) => saveTabletLog(BrowserWindow.fromWebContents(event.sender)));
+  handle('tablet:log', async (event) => {
+    await yieldSync();
+    return saveTabletLog(BrowserWindow.fromWebContents(event.sender));
+  });
 
   handle('thumbs:tablet', (_event, docs) => {
     if (state.status !== 'ok') return { thumbs: {}, failed: [], paused: true };
@@ -1006,6 +1762,7 @@ function registerIpc() {
   handle('text:search', async (_event, query) => ({ hits: await textIndex.search(String(query ?? '').slice(0, 500)) }));
 
   handle('combine:start', async (event, docs) => {
+    await yieldSync();
     const blocked = uploadBlocked();
     if (blocked) return { error: blocked };
     const clean = (Array.isArray(docs) ? docs : [])
@@ -1013,7 +1770,8 @@ function registerIpc() {
       .map((d) => ({ id: d.id, name: d.name, modified: d.modified }));
     if (clean.length < 2) return { error: 'Select at least two notes to combine.' };
     const today = new Date().toISOString().slice(0, 10);
-    const folder = await fsp.stat(config.destination).then((s) => s.isDirectory(), () => false);
+    // Not into an encrypted notes folder: the combined PDF isn't encrypted.
+    const folder = !vaultState.header && (await fsp.stat(config.destination).then((s) => s.isDirectory(), () => false));
     const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
       title: `Combine ${clean.length} notes into one PDF`,
       buttonLabel: 'Combine',
@@ -1022,8 +1780,85 @@ function registerIpc() {
     });
     if (canceled || !filePath) return {};
     if (state.job) return { error: 'Wait for the current job to finish.' };
-    runCombineJob(clean, filePath.toLowerCase().endsWith('.pdf') ? filePath : `${filePath}.pdf`); // progress arrives via 'state'
+    launch(() => runCombineJob(clean, filePath.toLowerCase().endsWith('.pdf') ? filePath : `${filePath}.pdf`)); // progress arrives via 'state'
     return { started: true };
+  });
+
+  let lastAnnotatedCopy = null; // for "Show in folder"
+  // The reader's annotations: written into a copy of the PDF, which is uploaded to the tablet
+  // (the USB web interface can add documents, not replace them) and/or saved where the user picks.
+  handle('annotate:save', async (event, request) => {
+    const file = request?.file;
+    if (!readablePaths.has(file)) throw new Error('Unknown file');
+    const name = sanitizeFileName(String(request.name ?? '').replace(/\.pdf$/i, '').slice(0, 1000));
+    const upload = request.upload === true;
+    const keepCopy = request.keepCopy === true;
+    if (!upload && !keepCopy) return { error: 'Choose where to save the annotated PDF.' };
+    const folder = parseFolder(request.folder);
+    const pages = parseAnnotations(request.pages);
+
+    let copyPath = null;
+    if (keepCopy) {
+      // Not into an encrypted notes folder: this PDF isn't encrypted.
+      const here = !vaultState.header && (await fsp.stat(config.destination).then((s) => s.isDirectory(), () => false));
+      const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+        title: 'Keep a copy of the annotated PDF',
+        buttonLabel: 'Save',
+        defaultPath: path.join(here ? config.destination : app.getPath('downloads'), `${name}.pdf`),
+        filters: [{ name: 'PDF', extensions: ['pdf'] }],
+      });
+      if (canceled || !filePath) return { cancelled: true };
+      copyPath = filePath.toLowerCase().endsWith('.pdf') ? filePath : `${filePath}.pdf`;
+    }
+
+    let bytes;
+    try {
+      bytes = await annotatePdf(await readNoteBytes(file), pages, { title: name });
+    } catch (err) {
+      return { error: `Couldn’t write the annotations: ${describeError(err)}` };
+    }
+    if (copyPath) {
+      const tmp = path.join(path.dirname(copyPath), `.${path.basename(copyPath)}.part`);
+      try {
+        await fsp.writeFile(tmp, bytes);
+        await fsp.rename(tmp, copyPath);
+      } catch (err) {
+        await fsp.rm(tmp, { force: true }).catch(() => {});
+        return { error: `Couldn’t save the copy: ${describeError(err)}` };
+      }
+    }
+    // Kept for the tablet even when only a local copy was asked for, so it can still be sent
+    // later. The tablet names a document after its file.
+    const token = crypto.randomUUID();
+    const dir = path.join(openTempDir(), 'annotated', token);
+    await fsp.mkdir(dir, { recursive: true });
+    const out = path.join(dir, `${name}.pdf`);
+    await fsp.writeFile(out, bytes);
+    const entry = { token, file: out, name, folder, status: 'local', error: null };
+    annotatedUploads.push(entry);
+    if (copyPath) lastAnnotatedCopy = copyPath;
+    if (upload) {
+      await yieldSync(); // a background sync gives way
+      queueAnnotatedUpload(entry); // now, or as soon as the tablet is connected and free
+    } else {
+      broadcast();
+    }
+    return { token, copy: copyPath && displayPath(copyPath) };
+  });
+
+  // "Upload to tablet" in the annotation bar: a copy saved only here, or one that failed.
+  handle('annotate:upload', async (_event, token) => {
+    const entry = annotatedUploads.find((u) => u.token === token);
+    if (!entry) throw new Error('Unknown annotated PDF');
+    if (!['local', 'failed'].includes(entry.status)) return {};
+    await yieldSync();
+    queueAnnotatedUpload(entry);
+    return {};
+  });
+
+  handle('annotate:show', () => {
+    if (lastAnnotatedCopy) shell.showItemInFolder(lastAnnotatedCopy);
+    return {};
   });
 
   handle('export:png-folder', (event, name) => {
@@ -1050,7 +1885,8 @@ function registerIpc() {
     return {};
   });
 
-  handle('thumbs:fetch', (_event, docs) => {
+  handle('thumbs:fetch', async (_event, docs) => {
+    await yieldSync();
     if (state.job) return { error: 'Wait for the download to finish.' };
     if (state.reading) return { error: 'Wait for the note you opened to finish exporting.' };
     if (state.status !== 'ok') return { error: 'The tablet is not connected.' };
@@ -1058,13 +1894,14 @@ function registerIpc() {
       .filter((d) => isNoteId(d?.id) && typeof d.name === 'string' && d.name.length < 1000 && typeof d.modified === 'string')
       .map((d) => ({ id: d.id, name: d.name, modified: d.modified }));
     if (!clean.length) return { error: 'Nothing selected' };
-    runThumbnailJob(clean); // progress arrives via 'state'
+    launch(() => runThumbnailJob(clean)); // progress arrives via 'state'
     return { started: true };
   });
 
   // Pick files with the system dialog, then upload them into `folder`.
   handle('upload:choose', async (event, folderInput) => {
     const folder = parseFolder(folderInput);
+    await yieldSync();
     const blocked = uploadBlocked();
     if (blocked) return { error: blocked };
     const { canceled, filePaths } = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
@@ -1077,17 +1914,18 @@ function registerIpc() {
     const blockedNow = uploadBlocked(); // something may have started while the picker was open
     if (blockedNow) return { error: blockedNow };
     const { files, rejected } = await uploadable(filePaths);
-    if (files.length) runUploadJob(files, folder);
+    if (files.length) launch(() => runUploadJob(files, folder));
     return { started: files.length > 0, rejected };
   });
 
   // Files dropped on the window (their paths come from the preload's webUtils).
   handle('upload:files', async (_event, paths, folderInput) => {
     const folder = parseFolder(folderInput);
+    await yieldSync();
     const blocked = uploadBlocked();
     if (blocked) return { error: blocked };
     const { files, rejected } = await uploadable(paths);
-    if (files.length) runUploadJob(files, folder);
+    if (files.length) launch(() => runUploadJob(files, folder));
     return { started: files.length > 0, rejected };
   });
 
@@ -1112,23 +1950,42 @@ function registerIpc() {
   });
 
   handle('address:save', async (_event, input) => {
+    await yieldSync();
     if (state.job) return { error: 'Wait for the download to finish.' };
     applyTabletAddress(await config.setTabletAddress(input));
     return { state: snapshot() };
   });
 
   handle('address:reset', async () => {
+    await yieldSync();
     if (state.job) return { error: 'Wait for the download to finish.' };
     applyTabletAddress(await config.resetTabletAddress());
     return { state: snapshot() };
   });
 
-  handle('destination:choose', (event) => chooseDestination(BrowserWindow.fromWebContents(event.sender)));
+  handle('destination:choose', async (event) => {
+    await yieldSync();
+    return chooseDestination(BrowserWindow.fromWebContents(event.sender));
+  });
   handle('destination:open', () => openDestination());
 }
 
 // ---------------------------------------------------------------------------
 // App lifecycle
+
+// Encrypted thumbnails are served to the window through arem-cache:// (see serveCache).
+protocol.registerSchemesAsPrivileged([{ scheme: CACHE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+
+/** Deletes decrypted copies made for "Open in PDF app", and downloads not yet encrypted. */
+function removeDecryptedTemps() {
+  for (const dir of [openTempDir(), vaultTempDir()]) {
+    try {
+      require('node:fs').rmSync(dir, { recursive: true, force: true });
+    } catch (err) {
+      console.error('Could not remove', dir, err);
+    }
+  }
+}
 
 if (!app.requestSingleInstanceLock()) {
   console.log('FlosForge ArEm Buddy is already running; switching to its window.');
@@ -1152,6 +2009,14 @@ if (!app.requestSingleInstanceLock()) {
     // this session only; saving an address in Settings replaces it.
     tabletAddress = process.env.RM_HOST ? normalizeAddress(process.env.RM_HOST) : config.tabletAddress;
     client.setBaseUrl(tabletAddress);
+
+    removeDecryptedTemps();
+    protocol.handle(CACHE_SCHEME, serveCache);
+    await loadVault();
+    state.locked = lockEnabled();
+    powerMonitor.on('lock-screen', lockOnSleep);
+    powerMonitor.on('suspend', lockOnSleep);
+    startIdleChecks();
 
     // No View > Zoom: ⌘+ / ⌘− / ⌘0 belong to the reader. macOS still needs Edit for copy/paste.
     Menu.setApplicationMenu(
@@ -1181,4 +2046,5 @@ if (!app.requestSingleInstanceLock()) {
 
   // Nothing runs without the window: closing it quits.
   app.on('window-all-closed', () => app.quit());
+  app.on('will-quit', removeDecryptedTemps);
 }

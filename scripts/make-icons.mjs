@@ -1,7 +1,7 @@
 // Generates the app icons from the artwork below, in the FlosForge brand style
 // (_flosforge_website/brand/svg: FlosForge, Reader, Guard, Toolbox): an edge-to-edge dark
 // "metal" plate, one bold outline symbol in the FlosForge teal gradient, and one glowing accent.
-// Rasterized with ImageMagick 7 + librsvg.
+// Rasterized by Electron's own renderer (Chromium), so it needs nothing beyond `npm install`.
 //
 //   npm run icons
 //
@@ -11,21 +11,26 @@
 //
 // macOS 26 and later draw old-style (.icns) icons shrunk onto a grey tile whatever their shape;
 // only an Icon Composer icon escapes that. resources/icon.icon is one: the plate becomes its fill
-// and the symbol its one layer, and macOS adds the shape, the glass and the shadow. Building with
-// it needs Xcode 26 (its actool); scripts/dist.mjs uses it when that's installed.
+// and the symbol its one layer, and macOS adds the shape, the glass and the shadow. It follows the
+// Mac's icon style (System Settings → Appearance → Icon & widget style):
+//   Light   a light "paper" plate with deeper teal ink, so the strokes keep their contrast
+//   Dark    the brand's dark metal plate with the bright teal (as on every other platform)
+//   Tinted, Clear   drawn by macOS from those two
+// Building with it needs Xcode 26 or later (its actool); scripts/dist.mjs uses it when installed.
+// Older macOS versions use the .icns, which has one look: the dark one.
 //
 // Writes:
 //   resources/icon.svg          edge to edge (Windows, Linux, the in-app logo)
 //   resources/icon-macos.svg    on Apple's grid
-//   resources/icon.icns         macOS
+//   resources/icon.icns         macOS before 26
 //   resources/icon.ico          Windows (16–256 px)
 //   resources/icon.png          Linux and the window icon
 //   resources/icon-macos.png    the Dock icon during `npm start`
-//   resources/icon.icon/        macOS 26+ (Icon Composer: icon.json and Assets/symbol.png)
+//   resources/icon.icon/        macOS 26+ (Icon Composer: icon.json, Assets/symbol.png and
+//                               Assets/symbol-light.png)
 
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { app, BrowserWindow } from 'electron';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -44,13 +49,21 @@ function squircle(x, y, size, exponent = 5) {
   return 'M' + points.map(([px, py]) => `${px.toFixed(2)} ${py.toFixed(2)}`).join('L') + 'Z';
 }
 
+// The ink: bright teal on the dark plate; deeper on the light one, where the bright teal would fade.
+const INK = {
+  dark: ['#2DD4BF', '#0891B2'],
+  light: ['#0D9488', '#0E6A8A'],
+};
+
 /**
  * On the brand's 200 px grid. A tablet, a line of handwriting, and the pen tip glowing where the
  * ink ends. `bold` thickens the strokes for the smallest sizes. `mac` puts it on Apple's grid.
+ * `layer` is the symbol alone, for Icon Composer; `light` its ink for the light appearance.
  */
-function iconSvg({ bold = false, mac = false, layer = false } = {}) {
+function iconSvg({ bold = false, mac = false, layer = false, light = false } = {}) {
   const outline = bold ? 12 : 8;
   const ink = bold ? 10 : 7;
+  const [inkFrom, inkTo] = light ? INK.light : INK.dark;
   // Apple's grid: the 200 px design scaled onto an 824 px squircle at (100, 100) of 1024.
   const k = 824 / 200;
   const plate = layer
@@ -76,8 +89,8 @@ function iconSvg({ bold = false, mac = false, layer = false } = {}) {
       <stop offset="100%" stop-color="#0A0E13"/>
     </linearGradient>
     <linearGradient id="afAccent" x1="52" y1="40" x2="148" y2="160" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2DD4BF"/>
-      <stop offset="100%" stop-color="#0891B2"/>
+      <stop offset="0%" stop-color="${inkFrom}"/>
+      <stop offset="100%" stop-color="${inkTo}"/>
     </linearGradient>
     <filter id="afGlow" x="-60%" y="-60%" width="220%" height="220%">
       <feGaussianBlur stdDeviation="3" result="b"/>
@@ -105,55 +118,61 @@ function iconSvg({ bold = false, mac = false, layer = false } = {}) {
 `;
 }
 
-const FULL = iconSvg();
-const BOLD = iconSvg({ bold: true });
-const MAC = iconSvg({ mac: true });
-const MAC_BOLD = iconSvg({ mac: true, bold: true });
-const LAYER = iconSvg({ layer: true });
+const SOURCES = {
+  full: iconSvg(),
+  bold: iconSvg({ bold: true }),
+  mac: iconSvg({ mac: true }),
+  macBold: iconSvg({ mac: true, bold: true }),
+  layer: iconSvg({ layer: true }),
+  layerLight: iconSvg({ layer: true, light: true }),
+};
 
-/** Icon Composer's document: the plate's colour as the fill, the symbol as one glass layer. */
+/**
+ * Icon Composer's document. The fill is the plate: a light paper colour by default (the Light
+ * appearance), the brand's dark metal in Dark. The symbol is one glass layer whose image follows
+ * the same appearances. Tinted and Clear are left to macOS, which derives them from these.
+ */
+// Only the *-specializations keys: Icon Composer ignores them when the plain key (fill,
+// image-name) is there too, and would show the light look in every appearance.
 const ICON_JSON = {
-  fill: { 'automatic-gradient': 'display-p3:0.08000,0.12500,0.16500,1.00000' },
+  'fill-specializations': [
+    { value: { 'automatic-gradient': 'display-p3:0.95000,0.96500,0.97000,1.00000' } },
+    { appearance: 'dark', value: { 'automatic-gradient': 'display-p3:0.08000,0.12500,0.16500,1.00000' } },
+  ],
   groups: [
     {
-      layers: [{ 'image-name': 'symbol.png', name: 'symbol' }],
+      layers: [
+        {
+          'image-name-specializations': [{ value: 'symbol-light.png' }, { appearance: 'dark', value: 'symbol.png' }],
+          name: 'symbol',
+        },
+      ],
       shadow: { kind: 'neutral', opacity: 0.5 },
     },
   ],
   'supported-platforms': { circles: ['watchOS'], squares: 'shared' },
 };
 
-const tmp = mkdtempSync(join(tmpdir(), 'arem-icons-'));
-const sources = {
-  full: join(tmp, 'full.svg'),
-  bold: join(tmp, 'bold.svg'),
-  mac: join(tmp, 'mac.svg'),
-  macBold: join(tmp, 'mac-bold.svg'),
-  layer: join(tmp, 'layer.svg'),
-};
-writeFileSync(sources.full, FULL);
-writeFileSync(sources.bold, BOLD);
-writeFileSync(sources.mac, MAC);
-writeFileSync(sources.macBold, MAC_BOLD);
-writeFileSync(sources.layer, LAYER);
-
-const cache = new Map();
-/** The bold artwork below 48 px, so the strokes don't vanish. */
-function png(size, mac = false) {
-  const variant = mac ? (size < 48 ? 'macBold' : 'mac') : size < 48 ? 'bold' : 'full';
-  const key = `${variant}:${size}`;
-  if (!cache.has(key)) {
-    const out = join(tmp, `${variant}-${size}.png`);
-    execFileSync('magick', ['-background', 'none', '-density', mac ? '300' : '1200', sources[variant], '-resize', `${size}x${size}`, out]);
-    cache.set(key, out);
-  }
-  return cache.get(key);
+/** Draws SVG artwork at size × size px in a hidden window and returns the PNG. */
+async function rasterize(win, svg, size) {
+  // The SVG is drawn at the target size, not scaled from another raster: crisp at every size.
+  const sized = svg.replace(/width="\d+" height="\d+"/, `width="${size}" height="${size}"`);
+  const url = `data:image/svg+xml;base64,${Buffer.from(sized).toString('base64')}`;
+  const dataUrl = await win.webContents.executeJavaScript(`(async () => {
+    const img = new Image();
+    img.src = ${JSON.stringify(url)};
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = ${size};
+    canvas.getContext('2d').drawImage(img, 0, 0, ${size}, ${size});
+    return canvas.toDataURL('image/png');
+  })()`);
+  return Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
 }
 
 /** ICNS with PNG entries: a header and a list of (type, length, PNG). */
 function icns(entries) {
-  const chunks = entries.map(([type, file]) => {
-    const data = readFileSync(file);
+  const chunks = entries.map(([type, data]) => {
     const head = Buffer.alloc(8);
     head.write(type, 0, 'ascii');
     head.writeUInt32BE(data.length + 8, 4);
@@ -166,34 +185,66 @@ function icns(entries) {
   return Buffer.concat([header, body]);
 }
 
-try {
-  writeFileSync(join(RES, 'icon.svg'), FULL);
-  writeFileSync(join(RES, 'icon-macos.svg'), MAC);
-  // Every size macOS asks for, including the @2x (Retina) variants of the small ones.
-  writeFileSync(
-    join(RES, 'icon.icns'),
-    icns([
-      ['icp4', png(16, true)],
-      ['ic11', png(32, true)],
-      ['icp5', png(32, true)],
-      ['ic12', png(64, true)],
-      ['ic07', png(128, true)],
-      ['ic13', png(256, true)],
-      ['ic08', png(256, true)],
-      ['ic14', png(512, true)],
-      ['ic09', png(512, true)],
-      ['ic10', png(1024, true)],
-    ])
-  );
-  writeFileSync(join(RES, 'icon-macos.png'), readFileSync(png(512, true)));
-  execFileSync('magick', [...[16, 24, 32, 48, 64, 128, 256].map(png), join(RES, 'icon.ico')]);
-  writeFileSync(join(RES, 'icon.png'), readFileSync(png(1024)));
-  const composer = join(RES, 'icon.icon');
-  rmSync(composer, { recursive: true, force: true });
-  mkdirSync(join(composer, 'Assets'), { recursive: true });
-  writeFileSync(join(composer, 'icon.json'), JSON.stringify(ICON_JSON, null, 2) + '\n');
-  execFileSync('magick', ['-background', 'none', '-density', '300', sources.layer, '-resize', '1024x1024', '-depth', '8', join(composer, 'Assets', 'symbol.png')]);
-  console.log('wrote icon.svg, icon-macos.svg, icon.icns, icon.ico, icon.png, icon-macos.png, icon.icon');
-} finally {
-  rmSync(tmp, { recursive: true, force: true });
+/** ICO with PNG entries (Windows Vista and later read those at every size). */
+function ico(entries) {
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2); // icon
+  header.writeUInt16LE(entries.length, 4);
+  let offset = 6 + 16 * entries.length;
+  const directory = entries.map(([size, data]) => {
+    const entry = Buffer.alloc(16);
+    entry.writeUInt8(size >= 256 ? 0 : size, 0); // 0 means 256
+    entry.writeUInt8(size >= 256 ? 0 : size, 1);
+    entry.writeUInt16LE(1, 4); // colour planes
+    entry.writeUInt16LE(32, 6); // bits per pixel
+    entry.writeUInt32LE(data.length, 8);
+    entry.writeUInt32LE(offset, 12);
+    offset += data.length;
+    return entry;
+  });
+  return Buffer.concat([header, ...directory, ...entries.map(([, data]) => data)]);
 }
+
+app.dock?.hide();
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ show: false, webPreferences: { offscreen: false } });
+  try {
+    await win.loadURL('data:text/html,<!doctype html><title>icons</title>');
+    const cache = new Map();
+    /** The bold artwork below 48 px, so the strokes don't vanish. */
+    const png = async (size, mac = false) => {
+      const variant = mac ? (size < 48 ? 'macBold' : 'mac') : size < 48 ? 'bold' : 'full';
+      const key = `${variant}:${size}`;
+      if (!cache.has(key)) cache.set(key, await rasterize(win, SOURCES[variant], size));
+      return cache.get(key);
+    };
+
+    writeFileSync(join(RES, 'icon.svg'), SOURCES.full);
+    writeFileSync(join(RES, 'icon-macos.svg'), SOURCES.mac);
+    // Every size macOS asks for, including the @2x (Retina) variants of the small ones.
+    const ICNS = [['icp4', 16], ['ic11', 32], ['icp5', 32], ['ic12', 64], ['ic07', 128], ['ic13', 256], ['ic08', 256], ['ic14', 512], ['ic09', 512], ['ic10', 1024]];
+    const icnsEntries = [];
+    for (const [type, size] of ICNS) icnsEntries.push([type, await png(size, true)]);
+    writeFileSync(join(RES, 'icon.icns'), icns(icnsEntries));
+    writeFileSync(join(RES, 'icon-macos.png'), await png(512, true));
+    const icoEntries = [];
+    for (const size of [16, 24, 32, 48, 64, 128, 256]) icoEntries.push([size, await png(size)]);
+    writeFileSync(join(RES, 'icon.ico'), ico(icoEntries));
+    writeFileSync(join(RES, 'icon.png'), await png(1024));
+
+    const composer = join(RES, 'icon.icon');
+    rmSync(composer, { recursive: true, force: true });
+    mkdirSync(join(composer, 'Assets'), { recursive: true });
+    writeFileSync(join(composer, 'icon.json'), JSON.stringify(ICON_JSON, null, 2) + '\n');
+    writeFileSync(join(composer, 'Assets', 'symbol.png'), await rasterize(win, SOURCES.layer, 1024));
+    writeFileSync(join(composer, 'Assets', 'symbol-light.png'), await rasterize(win, SOURCES.layerLight, 1024));
+    console.log('wrote icon.svg, icon-macos.svg, icon.icns, icon.ico, icon.png, icon-macos.png, icon.icon');
+  } catch (err) {
+    console.error(err);
+    process.exitCode = 1;
+  } finally {
+    win.destroy();
+    app.exit(process.exitCode ?? 0);
+  }
+});

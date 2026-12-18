@@ -187,6 +187,9 @@ function discardBody(res) {
 }
 
 // reMarkable's API really does spell it "VissibleName".
+/** Deleted on the tablet: in its trash, or flagged. The USB listing shouldn't show these anyway. */
+const inTrash = (item) => item?.Parent === 'trash' || item?.deleted === true || item?.Deleted === true;
+
 const displayName = (item) => item.VissibleName ?? item.VisibleName ?? String(item.ID);
 
 class RemarkableClient {
@@ -283,7 +286,7 @@ class RemarkableClient {
    */
   async browse(folderId, signal) {
     const items = (await this.listFolder(folderId, signal))
-      .filter((item) => item.Type === 'CollectionType' || item.Type === 'DocumentType')
+      .filter((item) => (item.Type === 'CollectionType' || item.Type === 'DocumentType') && !inTrash(item))
       .map((item) => ({
         id: String(item.ID),
         name: displayName(item),
@@ -309,6 +312,7 @@ class RemarkableClient {
     while (queue.length) {
       const folder = queue.shift();
       for (const item of await this.listFolder(folder.id, signal)) {
+        if (inTrash(item)) continue;
         const id = String(item.ID);
         const name = displayName(item);
         if (item.Type === 'CollectionType') {
@@ -351,6 +355,7 @@ class RemarkableClient {
     while (queue.length) {
       const folder = queue.shift();
       for (const item of await this.listFolder(folder.id, signal)) {
+        if (inTrash(item)) continue;
         const name = displayName(item);
         if (item.Type === 'CollectionType') {
           if (!visited.has(item.ID) && folder.folders.length < MAX_FOLDER_DEPTH) {

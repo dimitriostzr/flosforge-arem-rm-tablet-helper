@@ -181,8 +181,12 @@ async function shot(name) {
       if (detail.textContent.includes('127.0.0.1:18190')) detail.textContent = detail.textContent.replace('127.0.0.1:18190', '10.11.99.1');
       const dest = document.getElementById('destination');
       if (dest.textContent !== '~/Google Drive/My Drive/reMarkable_PDFs') dest.textContent = '~/Google Drive/My Drive/reMarkable_PDFs';
+      const name = document.getElementById('device-name');
+      if (name.textContent !== 'reMarkable') name.textContent = 'reMarkable';
+      const folder = document.getElementById('folder-name');
+      if (folder.textContent !== 'reMarkable_PDFs') folder.textContent = 'reMarkable_PDFs';
     };
-    for (const id of ['status-detail', 'destination']) new MutationObserver(fix).observe(document.getElementById(id), { childList: true, characterData: true, subtree: true });
+    for (const id of ['status-detail', 'destination', 'device-name', 'folder-name']) new MutationObserver(fix).observe(document.getElementById(id), { childList: true, characterData: true, subtree: true });
     fix();
   })()`);
   await wait(100);
@@ -193,8 +197,34 @@ async function shot(name) {
 const clickText = (selector, text) =>
   js(`[...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.innerText.includes(${JSON.stringify(text)})).click()`);
 const appearance = (mode, theme) => js(`window.companion.setAppearance(${JSON.stringify({ mode, theme })})`);
+const setting = (key, value) => js(`document.querySelector('[data-sidebar-setting="${key}"] [data-value="${value}"]').click(); 0`);
+const folderRow = (name) =>
+  js(`[...document.querySelectorAll('#nav-folders .nav-item')].find((b) => (b.querySelector('.nav-name')?.textContent ?? b.querySelector('.nav-label').textContent) === ${JSON.stringify(name)}).click(); 0`);
+const folderFilter = (text) => js(`(() => { const i = document.getElementById('folder-filter'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input')); })()`);
+
+/** Drags the mouse through points given as fractions of a page's drawing layer. */
+async function drag(fractions, n = 1) {
+  const r = await js(`(() => { const b = document.querySelector('.annot-layer[data-page="${n}"]').getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; })()`);
+  const points = fractions.map(([fx, fy]) => [Math.round(r[0] + fx * r[2]), Math.round(r[1] + fy * r[3])]);
+  const wc = win().webContents;
+  const [x0, y0] = points[0];
+  wc.sendInputEvent({ type: 'mouseMove', x: x0, y: y0 });
+  wc.sendInputEvent({ type: 'mouseDown', x: x0, y: y0, button: 'left', clickCount: 1 });
+  for (const [x, y] of points.slice(1)) {
+    wc.sendInputEvent({ type: 'mouseMove', x, y, button: 'left', modifiers: ['leftButtonDown'] });
+    await wait(12);
+  }
+  const [x1, y1] = points[points.length - 1];
+  wc.sendInputEvent({ type: 'mouseUp', x: x1, y: y1, button: 'left', clickCount: 1 });
+  await wait(120);
+}
+const segment = ([ax, ay], [bx, by], steps = 14) => Array.from({ length: steps + 1 }, (_, i) => [ax + ((bx - ax) * i) / steps, ay + ((by - ay) * i) / steps]);
 const open = (name) =>
   js(`[...document.querySelectorAll('#grid .note')].find((c) => c.innerText.includes(${JSON.stringify(name)})).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+
+// macOS treats a window behind others as hidden and stops drawing it, which breaks capturePage.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
 
 // Isolated profile, so your own settings and downloads are never touched.
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'arem-shots-'));
@@ -241,6 +271,55 @@ app.whenReady().then(async () => {
     await shot('reader');
     await js('document.getElementById("reader-back").click()');
 
+    // Annotating a PDF
+    await clickText('#nav-folders .nav-item', 'Reading');
+    await until('document.querySelectorAll("#grid .note img.note-image").length >= 2', 20000);
+    await open('Research paper draft');
+    await until('document.querySelectorAll("#reader-pages .pdf-page canvas").length > 0', 30000);
+    await js('viewer.setZoom(1.1)');
+    await wait(400);
+    await js('document.getElementById("reader-annotate").click()');
+    await until('!document.getElementById("annot-bar").hidden');
+    await js(`document.querySelector('#annot-tools [data-tool="highlighter"]').click()`);
+    await drag(segment([0.09, 0.2], [0.62, 0.2]));
+    await drag(segment([0.09, 0.42], [0.5, 0.42]));
+    await js(`document.querySelector('#annot-tools [data-tool="ellipse"]').click()`);
+    await drag(segment([0.06, 0.05], [0.72, 0.14]));
+    await js(`document.querySelector('#annot-tools [data-tool="arrow"]').click()`);
+    await drag(segment([0.82, 0.34], [0.66, 0.24]));
+    await js(`document.querySelector('#annot-tools [data-tool="pen"]').click()`);
+    await drag(Array.from({ length: 31 }, (_, i) => [0.12 + i * 0.022, 0.6 + 0.025 * Math.sin(i / 2.5)]));
+    await js(`document.querySelector('#annot-tools [data-tool="rect"]').click()`);
+    await drag(segment([0.08, 0.66], [0.9, 0.78]));
+    await shot('annotate');
+    await js('window.confirm = () => true; document.getElementById("annot-done").click(); document.getElementById("reader-back").click()');
+
+    // The folder tree with tree lines, and finding a folder
+    await js('document.getElementById("nav-settings").click()');
+    await js('openSettings("appearance", "general")');
+    await js('document.getElementById("tree-lines").checked || document.getElementById("tree-lines").click()');
+    await clickText('#nav-library .nav-item', 'All notes');
+    for (const name of ['Work', 'Studies'])
+      await js(`[...document.querySelectorAll('#nav-folders .nav-item')].find((b) => b.innerText.includes(${JSON.stringify(name)})).querySelector('.twisty')?.click(); 0`);
+    await folderFilter('p');
+    await shot('folder-search');
+    await folderFilter('');
+
+    // The folder explorer
+    await js('document.getElementById("nav-settings").click()');
+    await js('openSettings("appearance", "general")');
+    await setting('folderNav', 'explorer');
+    await shot('settings-general');
+    await clickText('#nav-library .nav-item', 'All notes');
+    await until('ui.page === "library"');
+    await folderRow('Work');
+    await until('document.getElementById("page-title").textContent === "Work"');
+    await until('document.querySelectorAll("#grid .note img.note-image").length >= 1', 20000);
+    await shot('explorer');
+    await js('document.getElementById("nav-settings").click()');
+    await js('openSettings("appearance", "general")');
+    await setting('folderNav', 'tree');
+
     await clickText('#nav-library .nav-item', 'All notes');
     await js(`(() => { const s = document.getElementById('search'); s.value = 'ideas'; s.dispatchEvent(new Event('input')); })()`);
     await appearance('dark', 'sprawl');
@@ -254,7 +333,8 @@ app.whenReady().then(async () => {
 
     await appearance('dark', 'ink');
     await js('document.getElementById("nav-settings").click()');
-    await js(`document.querySelector('#settings-view .settings-body').scrollTop = 99999`);
+    await js('document.getElementById("settings-tab-appearance").click()');
+    await js('document.getElementById("settings-subtab-themes").click()');
     await shot('settings-themes');
 
     await appearance('light', 'ink');

@@ -6,10 +6,16 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { DEFAULT_BASE_URL, normalizeAddress } = require('./remarkable');
-const { DEFAULT_THEME_ID, MODES, themeById } = require('./themes');
+const { DARK_PAGES, DEFAULT_THEME_ID, MODES, themeById } = require('./themes');
 
 const FOLDER_NAME = 'reMarkable_PDFs';
-const FLAGS = ['rmdocBackups', 'keepVersions', 'autoDownload'];
+const FLAGS = ['rmdocBackups', 'keepVersions', 'autoDownload', 'autoSync'];
+// "Keep in sync while connected": how often, in minutes.
+const SYNC_MINUTES = [1, 2, 5, 10, 15, 30, 60];
+const DEFAULT_SYNC_MINUTES = 5;
+// App lock: lock after this many idle minutes (0: never).
+const LOCK_MINUTES = [0, 1, 5, 15, 30, 60];
+const DEFAULT_LOCK_MINUTES = 5;
 const MAX_TABLETS = 20;
 const MAX_TABLET_NAME = 60;
 
@@ -76,16 +82,19 @@ class Config {
     return DEFAULT_BASE_URL;
   }
 
-  /** { mode: 'system' | 'light' | 'dark', theme: theme id } */
+  /** { mode: 'system' | 'light' | 'dark', theme: theme id, darkPages: 'notebooks' | 'all' | 'off' } */
   get appearance() {
-    const mode = MODES.includes(this.data.appearance?.mode) ? this.data.appearance.mode : 'system';
-    return { mode, theme: themeById(this.data.appearance?.theme ?? DEFAULT_THEME_ID).id };
+    const saved = this.data.appearance ?? {};
+    const mode = MODES.includes(saved.mode) ? saved.mode : 'system';
+    const darkPages = DARK_PAGES.includes(saved.darkPages) ? saved.darkPages : 'notebooks';
+    return { mode, theme: themeById(saved.theme ?? DEFAULT_THEME_ID).id, darkPages };
   }
 
-  async setAppearance({ mode, theme } = {}) {
+  async setAppearance({ mode, theme, darkPages } = {}) {
     const next = { ...this.appearance };
     if (MODES.includes(mode)) next.mode = mode;
     if (typeof theme === 'string') next.theme = themeById(theme).id;
+    if (DARK_PAGES.includes(darkPages)) next.darkPages = darkPages;
     this.data.appearance = next;
     await this.save();
     return next;
@@ -114,6 +123,72 @@ class Config {
   /** Download everything when the tablet connects while the window is open (default off). */
   get autoDownload() {
     return this.data.autoDownload === true;
+  }
+
+  /**
+   * While the tablet is connected and the window is open, reload the list of notes every few
+   * minutes and download the ones that are new or changed (default off).
+   */
+  get autoSync() {
+    return this.data.autoSync === true;
+  }
+
+  get autoSyncMinutes() {
+    return SYNC_MINUTES.includes(this.data.autoSyncMinutes) ? this.data.autoSyncMinutes : DEFAULT_SYNC_MINUTES;
+  }
+
+  async setAutoSyncMinutes(minutes) {
+    if (!SYNC_MINUTES.includes(minutes)) throw new Error('Unknown interval');
+    this.data.autoSyncMinutes = minutes;
+    await this.save();
+  }
+
+  /**
+   * The app lock: { passcode: { salt, hash, N } | null (no lock), touchId, idleMinutes, onSleep }.
+   * See applock.js for the passcode.
+   */
+  get lock() {
+    const lock = this.data.lock ?? {};
+    const p = lock.passcode;
+    const passcode = typeof p?.salt === 'string' && typeof p.hash === 'string' && Number.isInteger(p.N) ? p : null;
+    return {
+      passcode,
+      touchId: lock.touchId === true,
+      idleMinutes: LOCK_MINUTES.includes(lock.idleMinutes) ? lock.idleMinutes : DEFAULT_LOCK_MINUTES,
+      onSleep: lock.onSleep !== false,
+    };
+  }
+
+  async setLock(change) {
+    const next = { ...this.lock };
+    if ('passcode' in change) next.passcode = change.passcode;
+    if (typeof change.touchId === 'boolean') next.touchId = change.touchId;
+    if (typeof change.onSleep === 'boolean') next.onSleep = change.onSleep;
+    if ('idleMinutes' in change) {
+      if (!LOCK_MINUTES.includes(change.idleMinutes)) throw new Error('Unknown time');
+      next.idleMinutes = change.idleMinutes;
+    }
+    if (!next.passcode) next.touchId = false;
+    this.data.lock = next;
+    await this.save();
+    return next;
+  }
+
+  /**
+   * An encrypted folder's key remembered on this computer ("Remember on this computer"), as the
+   * system keychain protected it (Electron safeStorage, base64), by vault id.
+   */
+  rememberedKey(vaultId) {
+    const value = this.data.rememberedKeys?.[vaultId];
+    return typeof value === 'string' ? value : null;
+  }
+
+  async setRememberedKey(vaultId, value) {
+    const keys = { ...(this.data.rememberedKeys ?? {}) };
+    if (value) keys[vaultId] = value;
+    else delete keys[vaultId];
+    this.data.rememberedKeys = keys;
+    await this.save();
   }
 
   /** Sets one of the on/off settings above. */
@@ -166,4 +241,4 @@ class Config {
   }
 }
 
-module.exports = { Config, defaultDestination, FLAGS };
+module.exports = { Config, defaultDestination, FLAGS, SYNC_MINUTES, LOCK_MINUTES };

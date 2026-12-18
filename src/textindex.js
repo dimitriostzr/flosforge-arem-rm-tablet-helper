@@ -34,15 +34,25 @@ function snippet(text, folded, at, length) {
   return `${from > 0 ? '…' : ''}${body}${to < text.length ? '…' : ''}`;
 }
 
+// How entries are stored: as JSON, or (with the notes folder encrypted) encrypted JSON.
+const PLAIN = { suffix: '.json', encode: (bytes) => bytes, decode: (bytes) => bytes };
+
 class TextIndex {
-  constructor(dir) {
+  constructor(dir, codec = PLAIN) {
     this.dir = dir;
+    this.codec = codec;
     this.entries = null; // id -> { file, modified, text, folded }, loaded on first search
+  }
+
+  /** Switches between plain and encrypted entries ({ suffix, encode, decode }; null: plain). */
+  setCodec(codec) {
+    this.codec = codec ?? PLAIN;
+    this.entries = null;
   }
 
   #base(doc) {
     const version = crypto.createHash('sha1').update(String(doc.modified)).digest('hex').slice(0, 12);
-    return path.join(this.dir, `${doc.id}-${version}.json`);
+    return path.join(this.dir, `${doc.id}-${version}${this.codec.suffix}`);
   }
 
   /** True if this version of the note has been indexed (possibly with no text). */
@@ -60,7 +70,7 @@ class TextIndex {
     );
     await Promise.all(stale.map((f) => fsp.rm(path.join(this.dir, f), { force: true })));
     const tmp = `${file}.tmp`;
-    await fsp.writeFile(tmp, JSON.stringify({ id: doc.id, modified: doc.modified, text: clean }));
+    await fsp.writeFile(tmp, this.codec.encode(Buffer.from(JSON.stringify({ id: doc.id, modified: doc.modified, text: clean }))));
     await fsp.rename(tmp, file);
     this.entries?.set(doc.id, { modified: doc.modified, text: clean, folded: foldText(clean) });
   }
@@ -69,10 +79,10 @@ class TextIndex {
     if (this.entries) return this.entries;
     const entries = new Map();
     for (const name of await fsp.readdir(this.dir).catch(() => [])) {
-      if (!name.endsWith('.json')) continue;
+      if (!name.endsWith(this.codec.suffix)) continue;
       const data = await fsp
-        .readFile(path.join(this.dir, name), 'utf8')
-        .then(JSON.parse)
+        .readFile(path.join(this.dir, name))
+        .then((bytes) => JSON.parse(this.codec.decode(bytes).toString('utf8')))
         .catch(() => null);
       if (typeof data?.id !== 'string' || typeof data.text !== 'string') continue;
       entries.set(data.id, { modified: data.modified ?? null, text: data.text, folded: foldText(data.text) });
