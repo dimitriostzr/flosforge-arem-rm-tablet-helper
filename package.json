@@ -24,7 +24,7 @@
     "dist:win": "node scripts/dist.mjs --win",
     "dist:linux": "node scripts/dist.mjs --linux",
     "icons": "electron scripts/make-icons.mjs",
-    "screenshots": "electron scripts/screenshots.js"
+    "screenshots": "node scripts/dev-mac-name.mjs && electron scripts/screenshots.js"
   },
   "devDependencies": {
     "electron": "^44.13.3",
@@ -35,7 +35,7 @@
     "productName": "FlosForge ArEm Buddy",
     "copyright": "Copyright © 2026 Dimitrios T. (FlosForge.eu)",
     "directories": {
-      "output": "release",
+      "output": "dist",
       "buildResources": "resources"
     },
     "files": [
@@ -161,6 +161,8 @@
     "tar": "^8.1.9",
     "app-builder-lib": {
       "semver": "^7.8.6"
-    }
+    },
+    "minimatch@^9.0.3": "^11.0.8",
+    "minimatch@^10.0.0": "^11.0.8"
   }
 }

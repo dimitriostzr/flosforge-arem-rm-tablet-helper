@@ -8,9 +8,9 @@ its own license. The full license texts follow the list.
 
 | Software | Version | Used for | License | Copyright |
 | --- | --- | --- | --- | --- |
-| [Electron](https://www.electronjs.org) | 44.7.2 | The application runtime | MIT | Electron contributors; 2013-2020 GitHub Inc. |
+| [Electron](https://www.electronjs.org) | 44.13.3 | The application runtime | MIT | Electron contributors; 2013-2020 GitHub Inc. |
 | [Chromium](https://www.chromium.org), [Node.js](https://nodejs.org) and the other components of Electron | (with Electron) | Part of the runtime | Their own licenses, in `LICENSES.chromium.html`, which ships with the app (About → Chromium licenses) | Their authors |
-| [pdf.js](https://github.com/mozilla/pdf.js) (pdfjs-dist) | 6.4.299 | Drawing notes in the reader, thumbnails, text for search | Apache 2.0 | Mozilla Foundation and contributors |
+| [pdf.js](https://github.com/mozilla/pdf.js) (pdfjs-dist) | 6.5.438 | Drawing notes in the reader, thumbnails, text for search | Apache 2.0 | Mozilla Foundation and contributors |
 | [pdf-lib](https://pdf-lib.js.org) | 1.17.1 | Combine into PDF | MIT | 2019 Andrew Dillon |
 | [@pdf-lib/standard-fonts](https://github.com/Hopding/standard-fonts) | 1.0.0 | Part of pdf-lib | MIT | 2018 Andrew Dillon |
 | [@pdf-lib/upng](https://github.com/Hopding/upng) | 1.0.1 | Part of pdf-lib | MIT | 2017 Photopea |

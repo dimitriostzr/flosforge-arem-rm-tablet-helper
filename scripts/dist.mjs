@@ -1,4 +1,4 @@
-// Builds installers for this OS into release/. Extra arguments go to electron-builder
+// Builds installers for this OS into dist/. Extra arguments go to electron-builder
 // (e.g. `npm run dist -- --dir` for an unpacked app only). Same approach as FlosForge Radar.
 //
 // On macOS without a Developer ID certificate the app is signed ad hoc ("-"). Left unsigned, the
