@@ -7,9 +7,10 @@ const path = require('node:path');
 
 const { DEFAULT_BASE_URL, normalizeAddress } = require('./remarkable');
 const { DARK_PAGES, DEFAULT_THEME_ID, MODES, themeById } = require('./themes');
+const { parseWindowState } = require('./windowstate');
 
 const FOLDER_NAME = 'reMarkable_PDFs';
-const FLAGS = ['rmdocBackups', 'keepVersions', 'autoDownload', 'autoSync'];
+const FLAGS = ['rmdocBackups', 'keepVersions', 'autoDownload', 'autoSync', 'rememberWindow'];
 // "Keep in sync while connected": how often, in minutes.
 const SYNC_MINUTES = [1, 2, 5, 10, 15, 30, 60];
 const DEFAULT_SYNC_MINUTES = 5;
@@ -110,9 +111,23 @@ class Config {
     await this.save();
   }
 
-  /** Also save each notebook as .rmdoc next to its PDF (default off). */
+  /** Also save each notebook as .rmdoc (default off). */
   get rmdocBackups() {
     return this.data.rmdocBackups === true;
+  }
+
+  /**
+   * Where the .rmdoc backups go: null (next to the PDFs, the default), a folder relative to the
+   * save-to folder, or the absolute path of one elsewhere. See backupLocation in store.js.
+   */
+  get backupsFolder() {
+    return typeof this.data.backupsFolder === 'string' && this.data.backupsFolder ? this.data.backupsFolder : null;
+  }
+
+  async setBackupsFolder(folder) {
+    if (folder) this.data.backupsFolder = String(folder);
+    else delete this.data.backupsFolder;
+    await this.save();
   }
 
   /** Move a PDF (or .rmdoc) that a newer version replaces into _versions (default off). */
@@ -131,6 +146,22 @@ class Config {
    */
   get autoSync() {
     return this.data.autoSync === true;
+  }
+
+  /** Open the window where it was last time, at the same size (default on). */
+  get rememberWindow() {
+    return this.data.rememberWindow !== false;
+  }
+
+  /** Where the window was: { x, y, width, height, maximized, fullScreen }, or null. */
+  get windowState() {
+    return parseWindowState(this.data.windowState);
+  }
+
+  /** Not saved to disk yet: follow with save() or saveNow(). null forgets it. */
+  set windowState(state) {
+    if (state) this.data.windowState = state;
+    else delete this.data.windowState;
   }
 
   get autoSyncMinutes() {
@@ -238,6 +269,14 @@ class Config {
     };
     this.saving = (this.saving ?? Promise.resolve()).then(write, write);
     return this.saving;
+  }
+
+  /** Saves before returning, for when the app is about to quit and wouldn't wait for save(). */
+  saveNow() {
+    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    const tmp = `${this.file}.quit.tmp`; // not save()'s: one may be under way
+    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2));
+    fs.renameSync(tmp, this.file);
   }
 }
 

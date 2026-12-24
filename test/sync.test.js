@@ -4,17 +4,18 @@ const { test, describe, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fsp = require('node:fs/promises');
 const net = require('node:net');
-const os = require('node:os');
 const path = require('node:path');
 
 const { RemarkableClient, normalizeAddress, DEFAULT_BASE_URL } = require('../src/remarkable');
 const { Config } = require('../src/config');
-const { syncAll, exportDocuments, fetchPdf, savedCopy, savedCopies, savedFile, localLibrary, markGoneFromTablet, MANIFEST_NAME, TEMP_SUFFIX, VERSIONS_DIR } = require('../src/sync');
+const { syncAll, exportDocuments, fetchPdf, savedCopy, savedCopies, savedFile, savedDetails, localLibrary, markGoneFromTablet, moveBackups, MANIFEST_NAME, TEMP_SUFFIX, VERSIONS_DIR } = require('../src/sync');
+const { PlainStore, backupLocation } = require('../src/store');
 const { TextIndex, foldText } = require('../src/textindex');
 const { combinePdfs } = require('../src/combine');
 const { sanitizeFileName } = require('../src/sanitize');
 const { SyncCancelledError, isNetworkError, isCancelled, isFatalDiskError } = require('../src/errors');
 const { createMockTablet, fakePdf, fakeRmdoc, TINY_PNG } = require('./mock-tablet');
+const { tmpDir } = require('./tmp');
 
 // pdf-lib (for Combine) may be missing where node_modules was installed before it was added.
 const pdfLib = (() => {
@@ -31,10 +32,6 @@ process.on('unhandledRejection', (reason) => unhandled.push(reason));
 after(() => assert.deepEqual(unhandled, [], 'there were unhandled promise rejections'));
 
 const FAST = { probeTimeoutMs: 300, listTimeoutMs: 1000, responseTimeoutMs: 1000, stallTimeoutMs: 300 };
-
-async function tmpDir() {
-  return fsp.mkdtemp(path.join(os.tmpdir(), 'rm-sync-test-'));
-}
 
 async function closedPortUrl() {
   const server = net.createServer();
@@ -171,6 +168,20 @@ describe('Config switches and saved tablets', () => {
     const reloaded = await new Config(dir).load();
     assert.deepEqual([reloaded.rmdocBackups, reloaded.keepVersions, reloaded.autoDownload], [true, false, true]);
     await assert.rejects(config.setFlag('welcomed', true), /Unknown setting/);
+  });
+
+  test('the window’s place is remembered unless turned off', async () => {
+    const dir = await tmpDir();
+    const config = await new Config(dir).load();
+    assert.equal(config.rememberWindow, true);
+    assert.equal(config.windowState, null);
+    const place = { x: -900, y: 40, width: 1000, height: 700, maximized: false, fullScreen: true };
+    config.windowState = place;
+    config.saveNow();
+    const reloaded = await new Config(dir).load();
+    assert.deepEqual(reloaded.windowState, place);
+    await reloaded.setFlag('rememberWindow', false);
+    assert.equal((await new Config(dir).load()).rememberWindow, false);
   });
 
   test('saves made at the same time all land, and the file stays valid', async () => {
@@ -636,6 +647,19 @@ describe('sync against a mock tablet', () => {
     assert.deepEqual(docs.find((d) => d.id === 'id-0004').folders, ['Work - Projects', 'Untitled']);
   });
 
+  test('savedDetails() says where a note and its backup are, and forgets files that are gone', async () => {
+    await syncAll({ client, destDir: dest, rmdoc: true });
+    const { pdf, backup, savedAt } = await savedDetails(dest, 'id-0001');
+    assert.deepEqual([pdf.file, backup.file], [path.join(dest, 'Meeting notes.pdf'), path.join(dest, 'Meeting notes.rmdoc')]);
+    assert.deepEqual([pdf.size, backup.size], [(await fsp.stat(pdf.file)).size, (await fsp.stat(backup.file)).size]);
+    assert.ok(Date.parse(savedAt) > 0);
+    await fsp.rm(backup.file);
+    assert.equal((await savedDetails(dest, 'id-0001')).backup, null);
+    await fsp.rm(pdf.file);
+    assert.deepEqual(await savedDetails(dest, 'id-0001'), { pdf: null, backup: null, savedAt: null });
+    assert.deepEqual(await savedDetails(dest, 'nope'), { pdf: null, backup: null, savedAt: null });
+  });
+
   test('savedFile() returns the saved copy whatever its version, for reading offline', async () => {
     await syncAll({ client, destDir: dest });
     assert.deepEqual(await savedFile(dest, 'id-0001'), { file: path.join(dest, 'Meeting notes.pdf'), modified: '2026-01-01T00:00:00Z' });
@@ -772,6 +796,139 @@ describe('sync against a mock tablet', () => {
     await syncAll({ client, destDir: dest });
     assert.ok(await fsp.stat(path.join(dest, 'Renamed notes.rmdoc')));
     await assert.rejects(fsp.stat(path.join(dest, 'Meeting notes.rmdoc')), { code: 'ENOENT' });
+    await tablet.stop();
+  });
+
+  /** All .rmdoc files under dir, as sorted "a/b/c.rmdoc" paths. */
+  const rmdocsIn = async (dir) =>
+    (await fsp.readdir(dir, { recursive: true }))
+      .map((f) => f.split(path.sep).join('/'))
+      .filter((f) => f.endsWith('.rmdoc'))
+      .sort();
+  const plain = (backupsFolder) => new PlainStore(dest, { backupsFolder });
+  const elsewhere = async (name = 'My backups') => {
+    const dir = path.join(path.dirname(dest), name);
+    await fsp.mkdir(dir, { recursive: true });
+    return dir;
+  };
+
+  test('backupLocation(): next to the PDFs, inside the save-to folder, or elsewhere', () => {
+    const root = path.resolve('/notes/PDFs');
+    assert.deepEqual(backupLocation(root, null), { dir: null, prefix: '' });
+    assert.deepEqual(backupLocation(root, root), { dir: null, prefix: '' });
+    assert.deepEqual(backupLocation(root, '_backups'), { dir: null, prefix: '_backups/' });
+    assert.deepEqual(backupLocation(root, path.join(root, 'a', 'b')), { dir: null, prefix: 'a/b/' });
+    assert.deepEqual(backupLocation(root, path.resolve('/notes')), { dir: path.resolve('/notes'), prefix: 'backups:/' });
+    assert.deepEqual(backupLocation(root, path.resolve('/notes/PDFs 2')), { dir: path.resolve('/notes/PDFs 2'), prefix: 'backups:/' });
+  });
+
+  for (const where of ['inside', 'outside']) {
+    test(`backups folder ${where} the save-to folder: mirrored there, skipped when unchanged, versioned, renamed`, async () => {
+      const folder = where === 'inside' ? '_backups' : await elsewhere();
+      const dir = path.resolve(dest, folder);
+      const options = { client, store: plain(folder), rmdoc: true, keepVersions: true };
+      assert.equal((await syncAll(options)).backups, 4);
+      const saved = await rmdocsIn(dir);
+      assert.equal(saved.length, 4);
+      assert.ok(saved.includes('Meeting notes.rmdoc') && saved.includes('Work - Projects/Ideas- 2026-Q4-.rmdoc'), saved.join(', '));
+      assert.equal((await rmdocsIn(dest)).length, where === 'inside' ? 4 : 0, 'none next to the PDFs');
+
+      tablet.requests.length = 0;
+      assert.equal((await syncAll(options)).backups, 0);
+      assert.equal(downloads().filter((r) => !r.includes('id-0004')).length, 0);
+
+      Object.assign(doc('id-0001'), { VissibleName: 'Renamed notes', ModifiedClient: '2026-03-01T00:00:00Z', rmdoc: fakeRmdoc('Renamed notes', 2) });
+      await syncAll(options);
+      const after = await rmdocsIn(dir);
+      assert.ok(after.includes('Renamed notes.rmdoc') && !after.includes('Meeting notes.rmdoc'), after.join(', '));
+      const versions = await rmdocsIn(path.join(where === 'inside' ? dest : dir, VERSIONS_DIR));
+      assert.equal(versions.length, 1);
+      assert.match(versions[0], where === 'inside' ? /^_backups\/Meeting notes \(.+\)\.rmdoc$/ : /^Meeting notes \(.+\)\.rmdoc$/);
+      await tablet.stop();
+    });
+  }
+
+  test('backups folder: a file of yours there keeps its name and content; only the backup gets another name', async () => {
+    const dir = await elsewhere();
+    await fsp.writeFile(path.join(dir, 'Meeting notes.rmdoc'), 'my own backup');
+    for (let run = 0; run < 2; run++) {
+      const summary = await syncAll({ client, store: plain(dir), rmdoc: true });
+      assert.equal(summary.backups, run ? 0 : 4);
+      assert.equal(await fsp.readFile(path.join(dir, 'Meeting notes.rmdoc'), 'utf8'), 'my own backup');
+      assert.ok((await visibleFiles(dest)).includes('Meeting notes.pdf'));
+      assert.equal((await rmdocsIn(dir)).length, 5);
+    }
+    await tablet.stop();
+  });
+
+  test('backups folder missing (unplugged drive): PDFs are saved, it says so, and the folder is not made', async () => {
+    const dir = await elsewhere();
+    await syncAll({ client, store: plain(dir), rmdoc: true });
+    await fsp.rename(dir, `${dir} unplugged`);
+    doc('id-0001').ModifiedClient = '2026-03-01T00:00:00Z';
+    const summary = await syncAll({ client, store: plain(dir), rmdoc: true });
+    assert.equal(summary.backupsFolderMissing, true);
+    assert.deepEqual(summary.failed, []);
+    await assert.rejects(fsp.stat(dir), { code: 'ENOENT' });
+
+    await fsp.rename(`${dir} unplugged`, dir);
+    tablet.requests.length = 0;
+    await syncAll({ client, store: plain(dir), rmdoc: true });
+    const fetched = downloads().filter((r) => r.endsWith('/rmdoc') && !r.includes('id-0004'));
+    assert.deepEqual(fetched, ['/download/id-0001/rmdoc'], 'back again: only the changed one');
+    await tablet.stop();
+  });
+
+  test('moveBackups(): beside -> inside -> outside -> elsewhere -> beside, without the tablet', async () => {
+    const [one, two] = [await elsewhere('one'), await elsewhere('two')];
+    await syncAll({ client, destDir: dest, rmdoc: true });
+    const pdfs = await visibleFiles(dest);
+    const beside = await rmdocsIn(dest);
+    const steps = [null, '_backups', one, two, null];
+    tablet.requests.length = 0;
+    for (let i = 1; i < steps.length; i++) {
+      const summary = await moveBackups({ from: plain(steps[i - 1]), to: plain(steps[i]) });
+      assert.deepEqual(summary, { total: 4, moved: 4, failed: [] });
+      assert.deepEqual(await rmdocsIn(path.resolve(dest, steps[i] ?? '.')), beside);
+      if (steps[i] === one) assert.deepEqual(await rmdocsIn(dest), []);
+      assert.deepEqual(await visibleFiles(dest), pdfs, 'the PDFs stay');
+      await syncAll({ client, store: plain(steps[i]), rmdoc: true });
+      assert.equal(downloads().filter((r) => !r.includes('id-0004')).length, 0, 'nothing is fetched again');
+    }
+    await assert.rejects(fsp.stat(path.join(dest, '_backups')), { code: 'ENOENT' }, 'emptied folders go');
+    assert.deepEqual(await fsp.readdir(one), [], 'but never the chosen folder itself');
+    await tablet.stop();
+  });
+
+  test('moveBackups(): takes older versions along from an outside folder, and never overwrites', async () => {
+    const [one, two] = [await elsewhere('one'), await elsewhere('two')];
+    const options = { client, rmdoc: true, keepVersions: true };
+    await syncAll({ ...options, store: plain(one) });
+    Object.assign(doc('id-0001'), { ModifiedClient: '2026-02-01T00:00:00Z', rmdoc: fakeRmdoc('Meeting notes', 2) });
+    await syncAll({ ...options, store: plain(one) });
+    await fsp.writeFile(path.join(two, 'Meeting notes.rmdoc'), 'my own backup');
+
+    assert.deepEqual(await moveBackups({ from: plain(one), to: plain(two) }), { total: 5, moved: 5, failed: [] });
+    assert.deepEqual(await fsp.readdir(one), []);
+    assert.equal(await fsp.readFile(path.join(two, 'Meeting notes.rmdoc'), 'utf8'), 'my own backup');
+    assert.equal((await rmdocsIn(path.join(two, VERSIONS_DIR))).length, 1);
+    assert.equal((await syncAll({ ...options, store: plain(two) })).backups, 0, 'the next download agrees with the names');
+
+    assert.equal((await moveBackups({ from: plain(two), to: plain(null) })).moved, 5);
+    assert.equal((await rmdocsIn(path.join(dest, VERSIONS_DIR))).length, 1);
+    await assert.rejects(moveBackups({ from: plain(null), to: plain(path.join(one, 'gone')) }), /isn’t there/);
+    await tablet.stop();
+  });
+
+  test('moveBackups(): from a folder that is gone, the backups are fetched again; deleted ones are no failure', async () => {
+    const dir = await elsewhere();
+    await syncAll({ client, store: plain(dir), rmdoc: true });
+    await fsp.rm(dir, { recursive: true });
+    const summary = await moveBackups({ from: plain(dir), to: plain('_backups') });
+    assert.equal(summary.failed.length, 4);
+    assert.equal((await syncAll({ client, store: plain('_backups'), rmdoc: true })).backups, 4);
+    await fsp.rm(path.join(dest, '_backups', 'Meeting notes.rmdoc'));
+    assert.deepEqual((await moveBackups({ from: plain('_backups'), to: plain(null) })).failed, []);
     await tablet.stop();
   });
 

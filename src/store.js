@@ -12,6 +12,10 @@
 //
 // The manifest (what was downloaded, from which note) is encrypted too; with hidden names it's
 // the only way back from a file to its note, so the previous one is kept as a backup.
+//
+// The .rmdoc backups can have a folder of their own (see backupLocation). One outside the
+// save-to folder is addressed as "backups:/Work/Sketches.rmdoc": the manifest never says where
+// that folder is, only this computer's settings do.
 
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -28,6 +32,12 @@ const SEALED_MANIFEST_BACKUP = '.remarkable-sync.backup.arem';
 const TEMP_SUFFIX = '.rmsync.part';
 // Copies that a newer version replaced (with "Keep older versions" on), in the same folders.
 const VERSIONS_DIR = '_versions';
+// The folder Settings offers for .rmdoc backups inside the save-to folder.
+const BACKUPS_DIR = '_backups';
+// Marks a path in a backups folder outside the save-to folder. (":" never occurs in the paths
+// made from the tablet's names: see sanitize.js.)
+const OUTSIDE = 'backups:/';
+const isOutside = (relPath) => relPath.startsWith(OUTSIDE);
 
 const emptyManifest = () => ({ version: 2, docs: {} });
 const validManifest = (data) => data?.version === 2 && typeof data.docs === 'object' && data.docs !== null;
@@ -58,6 +68,21 @@ function absolute(destDir, relPath) {
   const file = path.resolve(root, ...String(relPath).split('/'));
   if (file === root || !file.startsWith(root + path.sep)) throw new Error(`Not a path inside the save-to folder: ${relPath}`);
   return file;
+}
+
+/**
+ * Where .rmdoc backups go, from the setting `folder`: null (next to the PDFs), a path relative
+ * to the save-to folder, or an absolute one. { dir, prefix }: what their relative paths start
+ * with, and the folder that prefix stands for when it's outside the save-to folder (else null).
+ */
+function backupLocation(destDir, folder) {
+  if (!folder) return { dir: null, prefix: '' };
+  const root = path.resolve(destDir);
+  const dir = path.resolve(root, folder);
+  const rel = path.relative(root, dir);
+  if (!rel) return { dir: null, prefix: '' };
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return { dir, prefix: OUTSIDE };
+  return { dir: null, prefix: `${rel.split(path.sep).join('/')}/` };
 }
 
 const LOCKED_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
@@ -91,14 +116,41 @@ async function removeEmptyDirs(dir, root) {
 }
 
 class PlainStore {
-  constructor(destDir) {
+  /** backupsFolder: the setting for where .rmdoc backups go (see backupLocation). */
+  constructor(destDir, { backupsFolder = null } = {}) {
     this.destDir = destDir;
     this.encrypted = false;
+    this.backups = backupLocation(destDir, backupsFolder);
+    this.versionsAdded = new Set();
+  }
+
+  /** Where the .rmdoc of the notebook saved at pdfPath goes. */
+  backupPath(pdfPath) {
+    return this.backups.prefix + pdfPath.replace(/\.pdf$/i, '.rmdoc');
+  }
+
+  /** Whether this computer knows where relPath is: a backup elsewhere needs its folder set. */
+  reachable(relPath) {
+    return !isOutside(relPath) || this.backups.dir !== null;
+  }
+
+  /** False while the backups' own folder isn't there (an unplugged drive, say). */
+  async backupsAvailable() {
+    if (!this.backups.dir) return true;
+    return fsp.stat(this.backups.dir).then((s) => s.isDirectory(), () => false);
+  }
+
+  /** The folder relPath is under (the save-to folder, or the backups' own), and its path there. */
+  locate(relPath) {
+    if (!isOutside(relPath)) return { root: this.destDir, rel: relPath };
+    if (!this.backups.dir) throw new Error('The folder of this backup is not known');
+    return { root: this.backups.dir, rel: relPath.slice(OUTSIDE.length) };
   }
 
   /** Where relPath is on disk. */
   physical(relPath) {
-    return absolute(this.destDir, relPath);
+    const { root, rel } = this.locate(relPath);
+    return absolute(root, rel);
   }
 
   /** Where a download for finalPath (a physical path) is written before commit(). */
@@ -121,8 +173,20 @@ class PlainStore {
     return replaceFile(tmp, this.physical(relPath));
   }
 
-  /** Remembers a copy put into _versions (see keepOldVersion). */
-  addedVersion() {}
+  /**
+   * Remembers a copy put into _versions (see keepOldVersion). Unencrypted ones in the save-to
+   * folder needn't be: plainVersions() finds them.
+   */
+  addedVersion(relPath) {
+    if (isOutside(relPath)) this.versionsAdded.add(relPath);
+  }
+
+  /** Puts the copies addedVersion() was told about in the manifest. */
+  recordVersions(manifest) {
+    if (!this.versionsAdded.size) return;
+    manifest.versions = [...new Set([...(manifest.versions ?? []), ...this.versionsAdded])];
+    this.versionsAdded.clear();
+  }
 
   async hasManifest() {
     return (await fileSize(path.join(this.destDir, MANIFEST_NAME))) >= 0;
@@ -139,6 +203,7 @@ class PlainStore {
   }
 
   async saveManifest(manifest) {
+    this.recordVersions(manifest);
     const file = path.join(this.destDir, MANIFEST_NAME);
     const tmp = `${file}.tmp`;
     await fsp.writeFile(tmp, JSON.stringify(manifest, null, 2));
@@ -160,8 +225,8 @@ class EncryptedStore extends PlainStore {
    * folderKey: from vault.js. names: 'hidden' | 'visible'. tempDir: a folder outside destDir
    * (the app's own data folder) where downloads land before they're encrypted.
    */
-  constructor(destDir, { folderKey, names, tempDir }) {
-    super(destDir);
+  constructor(destDir, { folderKey, names, tempDir, backupsFolder }) {
+    super(destDir, { backupsFolder });
     if (!vault.NAME_MODES.includes(names)) throw new Error('Bad name mode');
     this.encrypted = true;
     this.names = names;
@@ -169,14 +234,14 @@ class EncryptedStore extends PlainStore {
     const keys = vault.subkeys(folderKey);
     this.fileKey = keys.files;
     this.nameKey = keys.names;
-    this.versionsAdded = new Set();
   }
 
   physical(relPath) {
-    if (this.names === 'visible') return absolute(this.destDir, `${relPath}${vault.SUFFIX}`);
-    absolute(this.destDir, relPath); // same checks as visible names
+    const { root, rel } = this.locate(relPath);
+    if (this.names === 'visible') return absolute(root, `${rel}${vault.SUFFIX}`);
+    absolute(root, rel); // same checks as visible names
     const name = crypto.createHmac('sha256', this.nameKey).update(key(relPath)).digest('hex').slice(0, 40);
-    return path.join(this.destDir, `${name}${vault.SUFFIX}`);
+    return path.join(root, `${name}${vault.SUFFIX}`);
   }
 
   tempFor(finalPath) {
@@ -237,10 +302,7 @@ class EncryptedStore extends PlainStore {
   }
 
   async saveManifest(manifest) {
-    if (this.versionsAdded.size) {
-      manifest.versions = [...new Set([...(manifest.versions ?? []), ...this.versionsAdded])];
-      this.versionsAdded.clear();
-    }
+    this.recordVersions(manifest);
     const file = path.join(this.destDir, SEALED_MANIFEST);
     const tmp = `${file}.tmp`;
     await fsp.writeFile(tmp, vault.seal(this.fileKey, Buffer.from(JSON.stringify(manifest))));
@@ -277,7 +339,8 @@ async function plainVersions(destDir) {
  * Files nobody downloaded are left alone. Safe to run again after an interruption: the old
  * copy is only removed once the new one is in place, and the old manifest last of all.
  * Resolves to { total, converted, failed: [{ name, error }] }; with failures, the old manifest
- * stays, so a later run finishes the job.
+ * stays, so a later run finishes the job. Rejects before touching anything if the backups'
+ * own folder isn't there: its files would be left as they are, unnoticed.
  */
 async function convertFolder({ from, to, onProgress = () => {} }) {
   if (from.encrypted === to.encrypted) throw new Error('Nothing to convert');
@@ -291,6 +354,9 @@ async function convertFolder({ from, to, onProgress = () => {} }) {
     for (const file of [entry?.file, entry?.rmdoc?.file]) if (typeof file === 'string') files.set(key(file), file);
   }
   for (const file of versions) files.set(key(file), file);
+  if ([...files.values()].some(isOutside) && !(await from.backupsAvailable())) {
+    throw new Error(`The folder for .rmdoc backups isn’t there (${from.backups.dir}). Connect its drive, or choose another folder in Settings → Downloads`);
+  }
 
   const summary = { total: files.size, converted: 0, failed: [] };
   for (const [index, rel] of [...files.values()].entries()) {
@@ -305,8 +371,8 @@ async function convertFolder({ from, to, onProgress = () => {} }) {
   if (summary.failed.length) return summary;
 
   const next = { ...manifest };
-  if (to.encrypted) next.versions = [...versions];
-  else delete next.versions;
+  next.versions = [...versions].filter((file) => to.encrypted || isOutside(file));
+  if (!to.encrypted && !next.versions.length) delete next.versions;
   await to.saveManifest(next);
   await from.removeManifest();
   return summary;
@@ -314,6 +380,7 @@ async function convertFolder({ from, to, onProgress = () => {} }) {
 
 /** One file from one store to the other. Resolves to true if it was converted now. */
 async function convertFile(from, to, rel) {
+  if (!from.reachable(rel)) return false; // a backup made on another computer
   const src = from.physical(rel);
   const dst = to.physical(rel);
   if ((await fileSize(src)) < 0) return false; // done already, or deleted by the user
@@ -328,14 +395,36 @@ async function convertFile(from, to, rel) {
     throw err;
   }
   await fsp.rm(src, { force: true });
-  await removeEmptyDirs(path.dirname(src), from.destDir);
+  await removeEmptyDirs(path.dirname(src), from.locate(rel).root);
   return true;
+}
+
+/** Moves a file, to another disk too; the original goes last. Overwrites `to`: check first. */
+async function moveFile(from, to) {
+  await fsp.mkdir(path.dirname(to), { recursive: true });
+  try {
+    return await fsp.rename(from, to);
+  } catch (err) {
+    if (err.code !== 'EXDEV') throw err;
+  }
+  const tmp = tempNextTo(to);
+  try {
+    await fsp.copyFile(from, tmp);
+    await fsp.rename(tmp, to);
+  } catch (err) {
+    await removeQuietly(tmp);
+    throw err;
+  }
+  await fsp.rm(from, { force: true });
 }
 
 module.exports = {
   PlainStore,
   EncryptedStore,
   convertFolder,
+  backupLocation,
+  isOutside,
+  moveFile,
   absolute,
   fileSize,
   hashFile,
@@ -348,4 +437,6 @@ module.exports = {
   SEALED_MANIFEST,
   TEMP_SUFFIX,
   VERSIONS_DIR,
+  BACKUPS_DIR,
+  OUTSIDE,
 };

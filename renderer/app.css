@@ -814,14 +814,7 @@ body.app.sidebar-collapsed {
   container: library / inline-size;
 }
 
-@container library (max-width: 1040px) {
-  #upload {
-    width: 32px;
-    padding: 0;
-    justify-content: center;
-  }
-
-  #upload .button-label,
+@container library (max-width: 1260px) {
   #select-toggle-label {
     position: absolute;
     width: 1px;
@@ -833,6 +826,49 @@ body.app.sidebar-collapsed {
 
   .select-toggle {
     padding: 0 10px;
+  }
+
+  .clear-chip {
+    padding: 0 9px;
+  }
+
+  .clear-chip .chip-label,
+  .toolbar:has(.clear-chip:not([hidden])) #filter-favorites .chip-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container library (max-width: 1040px) {
+  #upload {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  #upload .button-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* With Clear there too, the chips lose their words sooner. */
+@container library (max-width: 1100px) {
+  .toolbar:has(.clear-chip:not([hidden])) .chip:not(#type-chips .chip:first-child) .chip-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 
@@ -852,6 +888,19 @@ body.app.sidebar-collapsed {
     width: auto;
     height: auto;
     clip-path: none;
+  }
+}
+
+/* The list: no room for tags next to the names (pages found by tag stay), then for the type. */
+@container library (max-width: 960px) {
+  .row-name .tag-row {
+    display: none;
+  }
+}
+
+@container library (max-width: 700px) {
+  .col-type {
+    display: none;
   }
 }
 
@@ -1067,6 +1116,26 @@ button.link.subtle {
   color: var(--text);
   box-shadow: var(--shadow-pop);
   -webkit-app-region: no-drag;
+}
+
+/* The reader's zoom menu, under the zoom level. */
+#zoom-level {
+  anchor-name: --zoom-level;
+}
+
+#zoom-level:hover:not(:disabled),
+.reader:has(.zoom-menu:popover-open) #zoom-level {
+  background: var(--hover);
+}
+
+.zoom-menu {
+  position-anchor: --zoom-level;
+  right: auto;
+  justify-self: anchor-center;
+}
+
+.zoom-menu > .muted {
+  font-size: 12px;
 }
 
 .view-menu:popover-open {
@@ -1786,18 +1855,37 @@ button.group-title:hover:not(:disabled) {
 .settings-body.wide {
   max-width: none;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   align-items: start;
   padding-top: 18px;
 }
 
-.settings-body.wide[data-cards='1'] {
-  grid-template-columns: minmax(0, 1fr);
-}
-
+/* The theme gallery, and the line at the end, go across. */
+.settings-body.wide > .full,
 .settings-body.wide > .about {
   grid-column: 1 / -1;
+}
+
+.settings-view {
+  container: settings / inline-size;
+}
+
+.settings-column {
+  display: contents;
+}
+
+/* Short cards stack in the left column (.settings-column), next to the long one on the right. */
+@container settings (min-width: 960px) {
+  .settings-body.wide {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .settings-column {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
 }
 
 .settings-tabs {
@@ -2176,8 +2264,17 @@ input.switch:disabled {
 }
 
 .reader-body {
+  position: relative;
   flex: 1;
   min-height: 0;
+  display: flex;
+}
+
+/* The pages, with their strip or grid; the side panel is next to it. */
+.reader-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
   display: flex;
 }
 
@@ -2244,7 +2341,33 @@ input.switch:disabled {
   font-weight: 600;
 }
 
+/* The strip laid over the pages as a grid of them all. */
+.reader-rail.grid {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: auto;
+  padding: 20px 28px 32px;
+  border: 0;
+  background: var(--surface-alt);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(214px, 1fr));
+  align-content: start;
+  align-items: start;
+  justify-items: center;
+  gap: 14px 8px;
+}
+
+.reader-rail.grid .rail-thumb {
+  width: 190px; /* = GRID_THUMB_WIDTH in app.js */
+}
+
+.reader-rail.grid .rail-num {
+  font-size: 12px;
+}
+
 .reader-pages {
+  position: relative; /* pages' offsetTop counts from here (pdf-view.mjs) */
   flex: 1;
   min-width: 0;
   overflow: auto;
@@ -2295,6 +2418,49 @@ svg.filters {
   width: 0;
   height: 0;
   overflow: hidden;
+}
+
+.reader-head button,
+.reader-head .segmented {
+  flex: none;
+}
+
+/* A narrow window: the note's name needs the room more than these words do (they stay for
+   screen readers). */
+@media (max-width: 1180px) {
+  .reader-head,
+  .reader-tools {
+    gap: 8px;
+  }
+
+  .reader-head .word-1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* Narrower still: the note's name gets a line of its own, over the buttons. */
+@media (max-width: 1000px) {
+  .reader-head {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .reader-title {
+    flex: 1 1 calc(100% - 90px);
+  }
+
+  .reader-head > .spacer {
+    display: none;
+  }
+
+  .reader-tools {
+    margin-right: auto;
+  }
 }
 
 .reader-tools {
@@ -2367,6 +2533,158 @@ svg.filters {
 
 .setting-row strong {
   font-weight: 500;
+}
+
+/* In a settings card, a line between one setting and the next... */
+.settings-card > :is(.toggle-row, .setting-row) ~ :is(.toggle-row, .setting-row),
+.setting-group > :is(.toggle-row, .setting-row) {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+/* ...but not above one that belongs to the switch before it. */
+.settings-card > :is(.toggle-row, .setting-row) ~ .sub-row {
+  margin-left: 2px;
+  padding: 2px 0 2px 14px;
+  border-top: 0;
+  border-left: 2px solid var(--border);
+}
+
+div.sub-row:not(.setting-row) {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Its choices go below the text, across the card. */
+.setting-row.stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.setting-row > .segmented {
+  flex: none;
+}
+
+/* Choices with a small picture of each. */
+.choice-tiles {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.choice-tiles button {
+  height: auto;
+  padding: 8px 8px 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0;
+  border: 1px solid var(--input);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: center;
+  white-space: normal;
+}
+
+.choice-tiles button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.choice-tiles button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.choice-tiles button[aria-pressed='true'] {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+  background: color-mix(in srgb, var(--primary) 6%, var(--surface));
+}
+
+.choice-tiles svg {
+  width: 100%;
+  height: 56px;
+  margin-bottom: 8px;
+  padding: 6px;
+  border-radius: 6px;
+  background: var(--surface-alt);
+  stroke: none;
+}
+
+.choice-tiles strong {
+  font-size: 12.5px;
+}
+
+.choice-tiles .muted {
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+/* In the pictures: notes, lines of text, and folders. */
+.choice-tiles .n {
+  fill: color-mix(in srgb, var(--muted) 38%, transparent);
+}
+
+.choice-tiles .l {
+  fill: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+
+.choice-tiles .f {
+  fill: var(--primary);
+}
+
+.choice-tiles .fo {
+  fill: color-mix(in srgb, var(--muted) 22%, transparent);
+}
+
+/* The app and its pages in light (l) and dark (d), whatever the theme: paper, text and ink. */
+.choice-tiles :is(.pl, .pd) {
+  stroke: color-mix(in srgb, var(--muted) 45%, transparent);
+  stroke-width: 0.75;
+}
+
+.choice-tiles .pl {
+  fill: #ffffff;
+}
+.choice-tiles .pd {
+  fill: #1a1e26;
+}
+.choice-tiles .tl {
+  fill: #c3c8d1;
+}
+.choice-tiles .td {
+  fill: #4d5564;
+}
+
+.choice-tiles :is(.il, .id) {
+  fill: none;
+  stroke: #3b414d;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.choice-tiles .id {
+  stroke: #dfe3ea;
+}
+
+.choice-tiles .pt {
+  fill: #3b414d;
+  font-size: 10px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
+.choice-tiles .pc {
+  fill: none;
+  stroke: #3b414d;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .segmented.text button {
@@ -2576,6 +2894,7 @@ svg.filters {
   font-weight: 700;
 }
 
+#reader-panel-toggle[aria-pressed='true'],
 #reader-rail-toggle[aria-pressed='true'] {
   background: var(--hover);
   color: var(--primary);
@@ -2838,8 +3157,16 @@ div.sub-section:not(.setting-row) {
   color: var(--muted);
 }
 
-.tablet-list li.in-use strong {
-  color: var(--primary);
+.tablet-list li.in-use {
+  background: color-mix(in srgb, var(--primary) 6%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.empty-note {
+  padding: 14px;
+  border: 1px dashed var(--input);
+  border-radius: 8px;
+  text-align: center;
 }
 
 /* ------------------------------------------------------------------ Search: text found inside a note */
@@ -2865,6 +3192,481 @@ div.sub-section:not(.setting-row) {
   text-overflow: ellipsis;
 }
 
+/* ------------------------------------------------------------------ Tags */
+
+/* On a whole notebook: filled. On some of its pages: outlined. */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--primary) 13%, var(--surface));
+  color: color-mix(in srgb, var(--text) 78%, var(--primary));
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.tag.page-tag {
+  background: none;
+  border-color: var(--border);
+  color: var(--muted);
+}
+
+button.tag:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 22%, var(--surface));
+  color: var(--text);
+}
+
+button.tag[aria-pressed='true'],
+button.tag[aria-pressed='true']:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--primary) 60%, transparent);
+  background: color-mix(in srgb, var(--primary) 22%, var(--surface));
+  color: var(--text);
+}
+
+/* Long names give way first. */
+.tag.short {
+  flex-shrink: 0;
+}
+
+.tag-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-count,
+.tag-more {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tag-check {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.tag-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.note-body .tag-row {
+  margin-top: 5px;
+}
+
+.row-name .tag-row {
+  flex: 0 1 auto;
+  max-width: 340px;
+}
+
+/* The pages found by tag: each opens there. */
+.tag-pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.note-body .tag-pages {
+  margin-top: 4px;
+}
+
+.row-name .tag-pages {
+  flex: none;
+  flex-wrap: nowrap;
+}
+
+.page-link {
+  flex: none;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.page-link:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+}
+
+.tag-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.tag-panel.browsing {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.tag-panel-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tag-panel-tools .folder-filter {
+  flex: 0 1 260px;
+  margin: 0;
+}
+
+.tag-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.tag-panel .tag {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+}
+
+.tag-panel .link {
+  font-size: 12.5px;
+}
+
+#filter-tags {
+  anchor-name: --filter-tags;
+}
+
+#filter-tags svg {
+  width: 14px;
+  height: 14px;
+}
+
+#tags-count:empty {
+  display: none;
+}
+
+.tags-menu {
+  position-anchor: --filter-tags;
+  right: auto;
+  left: anchor(left);
+  position-try-fallbacks: flip-inline;
+  width: 260px;
+}
+
+.view-menu .folder-filter {
+  width: 100%;
+  margin: 0;
+}
+
+.tags-menu-list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(320px, 50vh);
+  margin: 0 -8px;
+  overflow-y: auto;
+}
+
+.tags-menu-list > .muted {
+  padding: 4px 8px;
+  font-size: 12.5px;
+}
+
+.tags-menu-item {
+  flex: none;
+  justify-content: flex-start;
+  gap: 9px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font-weight: 400;
+}
+
+.tags-menu-item .tag-name {
+  flex: 1;
+  text-align: left;
+}
+
+/* The reader's: in its side panel, and next to each page in the strip and the grid. */
+.reader-tags-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.reader-tag {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+}
+
+.reader-tag .tag-pages {
+  justify-content: flex-end;
+}
+
+.rail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+}
+
+.rail-tag-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rail-tag-count span {
+  display: inline-grid;
+}
+
+.rail-tag-count svg {
+  width: 11px;
+  height: 11px;
+}
+
+.reader-rail:not(.grid) .rail-tags > :not(.rail-tag-count),
+.reader-rail.grid .rail-tag-count {
+  display: none;
+}
+
+.reader-rail.grid .rail-tags {
+  width: 190px;
+}
+
+.rail-tags .tag {
+  display: block; /* text, cut short with … */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--surface);
+}
+
+/* ------------------------------------------------------------------ The reader's side panel */
+
+.reader-panel {
+  position: relative;
+  flex: none;
+  max-width: 50%;
+  display: flex;
+  flex-direction: column;
+  background: var(--sidebar);
+  border-left: 1px solid var(--border);
+}
+
+.panel-grip {
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto 0 -5px;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.panel-grip::after {
+  content: '';
+  position: absolute;
+  inset: 0 4px;
+  background: transparent;
+  transition: background-color 0.12s;
+}
+
+.panel-grip:hover::after,
+.panel-grip:focus-visible::after,
+.panel-grip.dragging::after {
+  background: var(--primary);
+}
+
+.panel-grip:focus-visible {
+  outline: none;
+}
+
+.panel-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 10px 10px 14px;
+}
+
+.panel-head [role='tab'] {
+  height: 26px;
+  padding: 0 11px;
+  font-size: 12.5px;
+}
+
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 14px 24px;
+}
+
+.panel-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.panel-tab .muted {
+  font-size: 12.5px;
+}
+
+.panel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.panel-section > strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.panel-section .folder-filter {
+  margin: 0;
+}
+
+.panel-section .tag {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+#panel-related {
+  gap: 4px;
+}
+
+#panel-related > .muted {
+  margin-bottom: 6px;
+}
+
+.related-note {
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 10px;
+  height: auto;
+  margin: 0 -8px;
+  padding: 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.related-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.related-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.related-text strong {
+  font-weight: 600;
+}
+
+.related-text .muted,
+.related-tags {
+  font-size: 12px;
+}
+
+.related-tags {
+  color: color-mix(in srgb, var(--text) 70%, var(--primary));
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px 14px;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.facts .link,
+.saved-file .link {
+  justify-content: flex-start;
+  padding: 0;
+  font-size: 12.5px;
+  text-align: left;
+  white-space: normal;
+}
+
+.saved-file {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 12.5px;
+}
+
+.saved-file strong {
+  font-weight: 500;
+}
+
+.saved-file .path {
+  overflow-wrap: anywhere;
+}
+
+/* No room next to the pages: over them. */
+@media (max-width: 1000px) {
+  .reader-panel {
+    position: absolute;
+    z-index: 2;
+    inset: 0 0 0 auto;
+    max-width: 85%;
+    box-shadow: var(--shadow-pop);
+  }
+}
+
 /* ------------------------------------------------------------------ Dropping files on a folder */
 
 .drop-here {
@@ -2880,7 +3682,8 @@ div.sub-section:not(.setting-row) {
 
 /* ------------------------------------------------------------------ App lock, encryption */
 
-.lock-options {
+/* Settings that only show while their switch is on. */
+.setting-group {
   display: flex;
   flex-direction: column;
   gap: 14px;

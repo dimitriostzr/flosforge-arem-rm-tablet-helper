@@ -97,7 +97,7 @@ let local = {};
 
 const RECENT_DAYS = 30;
 
-// How the notes list looks. Settings → Library keeps the defaults; the View menu changes this
+// How the notes list looks. Settings → Appearance → General keeps the defaults; the View menu changes this
 // window until the app restarts (or its "Make default" saves them).
 const VIEW_CHOICES = {
   layout: ['grid', 'list', 'compact'],
@@ -116,22 +116,50 @@ function loadViewDefaults() {
 }
 let viewDefaults = loadViewDefaults();
 
+// Zoom in the reader: 'page' (fit a whole page), 'width' (fit the width) or a number (1: 100%).
+// The default (Settings → Appearance → General → Reading, or Make Default in the reader's zoom
+// menu) can also be 'last': the zoom used last, in any note.
+function validZoom(zoom, fallback) {
+  if (zoom === 'page' || zoom === 'width') return zoom;
+  return typeof zoom === 'number' && zoom >= 0.25 && zoom <= 3 ? Math.round(zoom * 100) / 100 : fallback;
+}
+const savedZoomDefault = prefs.get('zoomDefault', 'page');
+let zoomDefault = savedZoomDefault === 'last' ? 'last' : validZoom(savedZoomDefault, 'page');
+let lastZoom = validZoom(prefs.get('lastZoom', 'page'), 'page');
+
+function setZoomDefault(zoom) {
+  zoomDefault = zoom === 'last' ? 'last' : validZoom(zoom, 'page');
+  prefs.set('zoomDefault', zoomDefault);
+}
+
+function zoomLabel(zoom) {
+  if (zoom === 'last') return 'the zoom used last';
+  return typeof zoom === 'number' ? `${Math.round(zoom * 100)}%` : zoom === 'width' ? 'fit width' : 'fit page';
+}
+
+// Tags from the tablet: shown on notes and pages, searched and filtered by (Settings → Appearance → General).
+let tagsOn = prefs.get('tags', true) !== false;
+
 /** Where the library opens: the start-up view setting, or the last place shown. */
 function startView() {
   if (viewDefaults.startView !== 'last') return { kind: viewDefaults.startView };
   const last = prefs.get('lastView', null);
   if (last?.kind === 'folder' && typeof last.id === 'string') return { kind: 'folder', id: last.id };
-  return ['favorites', 'recent'].includes(last?.kind) ? { kind: last.kind } : { kind: 'all' };
+  return ['favorites', 'recent', ...(tagsOn ? ['tags'] : [])].includes(last?.kind) ? { kind: last.kind } : { kind: 'all' };
 }
 
 const ui = {
   page: 'library', // library | settings | about
-  view: startView(), // all | favorites | recent | folder (+id)
+  view: startView(), // all | favorites | recent | tags | folder (+id)
   search: '',
   searchInView: false, // false: search everything; true: only the current view
   type: 'any',
   modified: 'any',
   favoritesOnly: false,
+  tags: new Set(), // tag keys picked: notes that have them all
+  tagSort: prefs.get('tagSort', 'used') === 'name' ? 'name' : 'used', // the Tags view's list
+  tagFind: '', // and its Find a tag
+  tagsAll: false, // it lists every tag, not just the first ones
   includeSubfolders: true,
   sort: prefs.get('sort', 'modified-desc'),
   layout: viewDefaults.layout, // grid | list | compact (a list without pictures)
@@ -147,6 +175,10 @@ const ui = {
   treeLines: prefs.get('treeLines', true) !== false, // lines down from open folders in the tree
   explorerAt: null, // the folder whose subfolders the explorer lists (null: the top level)
   railOpen: prefs.get('readerRail', true), // the reader's page strip
+  panelOpen: prefs.get('readerPanel', tagsOn) === true, // the reader's side panel: tags, related notes, details
+  panelTab: prefs.get('readerPanelTab', 'tags'), // tags | related | details
+  panelWidth: prefs.get('readerPanelWidth', null), // px; see panelWidth()
+  openInGrid: prefs.get('readerGrid', false) === true, // notes open on a grid of their pages
   selectMode: prefs.get('selectMode', 'one'), // one: click selects one note (⌘/Ctrl adds); many: clicks add
   sidebarCollapsed: prefs.get('sidebarCollapsed', false), // folded into a strip of icons
   settingsTab: prefs.get('settingsTab', 'tablet'), // tablet | downloads | privacy | appearance
@@ -206,6 +238,7 @@ const ICONS = {
   favorites:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 16.4 7.2 18.9l.9-5.4-3.9-3.8 5.4-.8z"/></svg>',
   recent: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>',
+  tags: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.2V5a1 1 0 0 1 1-1h6.2a2 2 0 0 1 1.4.6l6.9 6.9a1.6 1.6 0 0 1 0 2.3l-5.7 5.7a1.6 1.6 0 0 1-2.3 0l-6.9-6.9a2 2 0 0 1-.6-1.4z"/><circle cx="8.3" cy="8.3" r="1.1"/></svg>',
   chevron: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
 };
 const iconFor = (type) => ICONS[type] ?? ICONS.notebook;
@@ -315,6 +348,7 @@ function setLibrary(lib, source, address) {
   librarySource = source;
   libraryAddress = address;
   index = buildIndex(library);
+  indexTags();
   // Drop selections and a folder view that no longer exist.
   for (const id of selected) if (!index.docById.has(id)) selected.delete(id);
   if (ui.view.kind === 'folder' && !index.folderById.has(ui.view.id)) {
@@ -349,6 +383,7 @@ function renderSoon() {
 
 async function refreshLocal() {
   if (!library) return;
+  refreshTags();
   const docs = library.docs.filter((d) => d.modified).map(({ id, name, modified }) => ({ id, name, modified }));
   const result = await api.localNotes(docs);
   if (result.error || !library) return;
@@ -439,6 +474,262 @@ async function fetchTabletThumbnails() {
 }
 
 // ---------------------------------------------------------------------------
+// Tags put on notebooks and pages on the tablet. The main process reads them from the .rmdoc
+// backups (src/tags.js); here they're looked up by key, so "Maths" and "maths" are one tag.
+
+const TAGS_AT_FIRST = 40; // in the Tags view, before Show all
+let tagResult = null; // { backups, notes: { [id]: { modified, tags, pages } } }; null: not read yet
+// For the notes listed: id -> { names: Map(key -> { key, name, whole, pages }), pages: Map(page -> names),
+// text (folded, for searching), old: the note changed since the backup its tags are from }.
+let tagged = new Map();
+let tagNames = new Map(); // key -> the name as it's written most
+
+const tagKey = (name) => name.normalize('NFC').toLowerCase();
+
+let tagsVersion = 0; // counts the changes to these
+
+function indexTags() {
+  tagsVersion++;
+  tagged = new Map();
+  tagNames = new Map();
+  const spellings = new Map(); // key -> Map(name -> times)
+  for (const doc of tagsOn && tagResult && library ? library.docs : []) {
+    const found = tagResult.notes[doc.id];
+    if (!found) continue;
+    const names = new Map();
+    const add = (name, page) => {
+      const key = tagKey(name);
+      const tag = names.get(key) ?? names.set(key, { key, name, whole: false, pages: [] }).get(key);
+      if (page === null) tag.whole = true;
+      else if (!tag.pages.includes(page)) tag.pages.push(page);
+      const times = spellings.get(key) ?? spellings.set(key, new Map()).get(key);
+      times.set(name, (times.get(name) ?? 0) + 1);
+    };
+    for (const name of found.tags) add(name, null);
+    for (const [page, list] of found.pages) for (const name of list) add(name, page);
+    const text = fold([...names.values()].map((t) => t.name).join('\n'));
+    tagged.set(doc.id, { names, pages: new Map(found.pages), text, old: found.modified !== doc.modified });
+  }
+  for (const [key, times] of spellings) tagNames.set(key, [...times].sort((a, b) => b[1] - a[1])[0][0]);
+  for (const key of ui.tags) if (!tagNames.has(key)) ui.tags.delete(key);
+}
+
+async function refreshTags() {
+  if (!tagsOn || !library) return;
+  const result = await api.tags();
+  if (result.error || !tagsOn) return;
+  if (tagResult && JSON.stringify(result) === JSON.stringify(tagResult)) return;
+  tagResult = result;
+  indexTags();
+  render();
+}
+
+/** The Show tags setting. Off: nothing about tags is shown, searched or read. */
+function setTagsOn(on) {
+  tagsOn = on;
+  prefs.set('tags', on);
+  tagResult = null;
+  indexTags();
+  ui.tags.clear();
+  if (!on && ui.view.kind === 'tags') ui.view = { kind: 'all' };
+  render();
+  refreshTags();
+}
+
+/** Every search word is in the note's name, folders or tags; one that starts with # can be in its tags. */
+function matchesWords(doc, words) {
+  const names = index.haystack.get(doc.id);
+  const tags = tagged.get(doc.id)?.text ?? '';
+  return words.every((w) => names.includes(w) || (tags !== '' && tags.includes(w.startsWith('#') ? w.slice(1) : w)));
+}
+
+/** The tags the search words are about: with all of them in the name, or else with any. */
+function searchedTags(tags) {
+  const words = searching() ? terms().map((w) => (w.startsWith('#') ? w.slice(1) : w.length > 1 ? w : '')).filter(Boolean) : [];
+  if (!words.length) return [];
+  const all = tags.filter((t) => words.every((w) => fold(t.name).includes(w)));
+  return all.length ? all : tags.filter((t) => words.some((w) => fold(t.name).includes(w)));
+}
+
+/** A note's tags that were picked or searched for. */
+function tagHits(doc) {
+  const tags = [...(tagged.get(doc.id)?.names.values() ?? [])];
+  const searched = new Set(searchedTags(tags));
+  return tags.filter((t) => ui.tags.has(t.key) || searched.has(t));
+}
+
+/** The pages with those tags; with several picked, the pages that have them all if there are any. */
+function pageHits(hits) {
+  const pages = [...new Set(hits.flatMap((t) => t.pages))].sort((a, b) => a - b);
+  const picked = hits.filter((t) => ui.tags.has(t.key));
+  const withAll = pages.filter((page) => picked.every((t) => t.whole || t.pages.includes(page)));
+  return withAll.length ? withAll : pages;
+}
+
+/** The tags of `docs`, with how many of them have each: [{ key, name, count }], picked ones first. */
+function tagCounts(docs, sort = 'used') {
+  const counts = new Map([...ui.tags].map((key) => [key, 0]));
+  for (const doc of docs) for (const key of tagged.get(doc.id)?.names.keys() ?? []) counts.set(key, (counts.get(key) ?? 0) + 1);
+  const byName = (a, b) => collator.compare(a.name, b.name);
+  return [...counts]
+    .map(([key, count]) => ({ key, name: tagNames.get(key) ?? key, count }))
+    .sort((a, b) => ui.tags.has(b.key) - ui.tags.has(a.key) || (sort === 'used' && b.count - a.count) || byName(a, b));
+}
+
+function pickTag(key) {
+  ui.tags.has(key) ? ui.tags.delete(key) : ui.tags.add(key);
+  lastClicked = null;
+  render();
+}
+
+function clearTags() {
+  ui.tags.clear();
+  lastClicked = null;
+  render();
+}
+
+/** From the reader: every note with this tag. */
+function openTag(key) {
+  if (!closeReader()) return;
+  clearSearch();
+  ui.tags = new Set([key]);
+  setView({ kind: 'tags' });
+}
+
+/** A click on something inside a card or row that doesn't select or open the note. */
+function onOwnClick(node, act) {
+  node.addEventListener('click', (event) => {
+    event.stopPropagation();
+    act();
+  });
+  node.addEventListener('dblclick', (event) => event.stopPropagation());
+  return node;
+}
+
+function pagesText(pages) {
+  const some = pages.slice(0, 12).join(', ');
+  return `page${pages.length === 1 ? '' : 's'} ${some}${pages.length > 12 ? '…' : ''}`;
+}
+
+function tagChip(name, { key, whole = true, on = false, count, title }) {
+  const attrs = { type: 'button', 'data-tag': key, 'aria-pressed': String(on), title };
+  const chip = el('button', { className: `tag${whole ? '' : ' page-tag'}${name.length <= 8 ? ' short' : ''}`, attrs }, [el('span', { className: 'tag-name', text: name })]);
+  if (count !== undefined) chip.append(el('span', { className: 'tag-count', text: String(count) }));
+  return chip;
+}
+
+/** A note's tags for its card or row, `max` of them, and the pages found by tag. Empty: no tags. */
+function noteTags(doc, max) {
+  const info = tagged.get(doc.id);
+  if (!info) return [];
+  const hits = tagHits(doc);
+  const order = [...info.names.values()].sort(
+    (a, b) => hits.includes(b) - hits.includes(a) || b.whole - a.whole || b.pages.length - a.pages.length || collator.compare(a.name, b.name)
+  );
+  const row = el('div', { className: 'tag-row' });
+  for (const t of order.slice(0, max)) {
+    const where = [t.whole ? 'the whole note' : '', t.pages.length ? pagesText(t.pages) : ''].filter(Boolean).join(' and ');
+    const title = `${t.name}: on ${where}${info.old ? ' (before its last change)' : ''}`;
+    row.append(onOwnClick(tagChip(t.name, { key: t.key, whole: t.whole, on: hits.includes(t), title }), () => pickTag(t.key)));
+  }
+  if (order.length > max) {
+    row.append(el('span', { className: 'tag-more', text: `+${order.length - max}`, attrs: { title: order.slice(max).map((t) => t.name).join(', ') } }));
+  }
+  const pages = pageHits(hits);
+  if (!pages.length) return [row];
+  return [row, el('div', { className: 'tag-pages' }, [el('span', { text: pages.length === 1 ? 'Page' : 'Pages' }), ...pageButtons(pages, 4, (page) => openReader(doc, page))])];
+}
+
+/** Buttons that open these pages, `max` of them. */
+function pageButtons(pages, max, open) {
+  const shownPages = pages.length === max + 1 ? pages : pages.slice(0, max); // no "+1": the page itself fits there
+  const buttons = shownPages.map((page) =>
+    onOwnClick(el('button', { className: 'page-link', text: String(page), attrs: { type: 'button', title: `Open page ${page}` } }), () => open(page))
+  );
+  if (pages.length > shownPages.length) {
+    buttons.push(el('span', { className: 'tag-more', text: `+${pages.length - shownPages.length}`, attrs: { title: `Also on ${pagesText(pages.slice(shownPages.length))}` } }));
+  }
+  return buttons;
+}
+
+/** Above the notes: every tag in the Tags view, those found by a search, or the picked ones. */
+function renderTagPanel() {
+  const browsing = ui.view.kind === 'tags' && !searching();
+  let tags = [];
+  let label = '';
+  if (browsing) {
+    tags = tagCounts(shown, ui.tagSort);
+    const find = fold(ui.tagFind.trim());
+    if (find) tags = tags.filter((t) => fold(t.name).includes(find));
+  } else {
+    const all = tagNames.size ? tagCounts(ui.tags.size ? shown : library.docs) : [];
+    const words = searching() ? searchedTags(all) : [];
+    tags = all.filter((t) => ui.tags.has(t.key) || (words.length <= 60 && words.includes(t))).slice(0, 24);
+    label = tags.some((t) => !ui.tags.has(t.key)) ? 'Matching tags' : 'Tagged';
+  }
+  const panel = $('tag-panel');
+  panel.hidden = browsing ? !tagNames.size : !tags.length;
+  if (panel.hidden) return;
+  panel.classList.toggle('browsing', browsing);
+  $('tag-panel-tools').hidden = !browsing;
+  $('tag-panel-label').hidden = browsing;
+  $('tag-panel-label').textContent = label;
+  renderChoices($('tag-sort'), ui.tagSort);
+
+  const cloud = $('tag-cloud');
+  const focused = cloud.contains(document.activeElement) ? document.activeElement.dataset.tag : null;
+  const few = browsing && !ui.tagsAll && !ui.tagFind.trim() && tags.length > TAGS_AT_FIRST + 5;
+  const nodes = (few ? tags.slice(0, TAGS_AT_FIRST) : tags).map((t) => {
+    const on = ui.tags.has(t.key);
+    const chip = tagChip(t.name, { key: t.key, on, count: t.count, title: on ? `Stop filtering by ${t.name}` : `Only notes tagged ${t.name}` });
+    // A check mark, not a cross: it filters by the tag. Nothing here can take a tag off a note.
+    if (on) chip.prepend(el('span', { className: 'tag-check', text: '✓', attrs: { 'aria-hidden': 'true' } }));
+    chip.addEventListener('click', () => pickTag(t.key));
+    return chip;
+  });
+  if (ui.tags.size) {
+    const clear = el('button', { className: 'link', text: 'Clear filter', attrs: { type: 'button', id: 'tag-clear', title: 'Stop filtering by tag' } });
+    clear.addEventListener('click', clearTags);
+    nodes.splice(tags.filter((t) => ui.tags.has(t.key)).length, 0, clear); // right after the picked ones
+  }
+  if (browsing && !ui.tagFind.trim() && tags.length > TAGS_AT_FIRST + 5) {
+    const more = el('button', { className: 'link', text: few ? `Show all ${tags.length}` : 'Show fewer', attrs: { type: 'button', 'data-tag': '*' } });
+    more.addEventListener('click', () => {
+      ui.tagsAll = !ui.tagsAll;
+      renderTagPanel();
+    });
+    nodes.push(more);
+  }
+  if (!nodes.length) nodes.push(el('span', { className: 'muted', text: 'No tag by that name' }));
+  cloud.replaceChildren(...nodes);
+  if (focused) [...cloud.children].find((n) => n.dataset.tag === focused)?.focus({ preventScroll: true });
+}
+
+/** The toolbar's Tags menu: the tags of the notes shown, to narrow them by. */
+function renderTagsMenu() {
+  if (!$('tags-menu').matches(':popover-open')) return;
+  const find = fold($('tags-menu-find').value.trim());
+  const tags = tagCounts(shown).filter((t) => fold(t.name).includes(find));
+  const list = $('tags-menu-list');
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.tag : null;
+  list.replaceChildren(
+    ...tags.map((t) => {
+      const on = ui.tags.has(t.key);
+      const item = el('button', { className: 'tags-menu-item', attrs: { type: 'button', role: 'checkbox', 'aria-checked': String(on), 'data-tag': t.key } }, [
+        el('span', { className: `check-box${on ? ' checked' : ''}`, attrs: { 'aria-hidden': 'true' } }),
+        el('span', { className: 'tag-name', text: t.name }),
+        el('span', { className: 'count', text: String(t.count) }),
+      ]);
+      item.addEventListener('click', () => pickTag(t.key));
+      return item;
+    })
+  );
+  if (!tags.length) list.append(el('span', { className: 'muted', text: find ? 'No tag by that name' : 'No tags on these notes' }));
+  $('tags-menu-clear').disabled = !ui.tags.size;
+  if (focused) [...list.children].find((n) => n.dataset.tag === focused)?.focus({ preventScroll: true });
+}
+
+// ---------------------------------------------------------------------------
 // Searching the text inside notes (the main process searches its index)
 
 let textHits = { query: '', hits: new Map() }; // id -> snippet, for the current versions
@@ -467,7 +758,7 @@ function searchText() {
 function textMatch(doc) {
   if (!searching() || textHits.query !== ui.search.trim() || !textHits.hits.has(doc.id)) return null;
   const words = terms();
-  return words.every((w) => index.haystack.get(doc.id).includes(w)) ? null : textHits.hits.get(doc.id);
+  return matchesWords(doc, words) ? null : textHits.hits.get(doc.id);
 }
 
 // ---------------------------------------------------------------------------
@@ -479,6 +770,8 @@ function inView(docs, view) {
       return docs.filter((d) => d.favorite);
     case 'recent':
       return docs.filter((d) => (daysAgo(d) ?? Infinity) <= RECENT_DAYS);
+    case 'tags':
+      return docs.filter((d) => tagged.has(d.id));
     case 'folder': {
       const ids = folderIncludesSubfolders() ? index.descendants(view.id) : new Set([view.id]);
       return docs.filter((d) => ids.has(d.parentId));
@@ -491,13 +784,14 @@ function inView(docs, view) {
 const searching = () => ui.search.trim() !== '';
 const globalSearch = () => searching() && !ui.searchInView;
 const terms = () => fold(ui.search).split(/\s+/).filter(Boolean);
-const filtersActive = () => ui.type !== 'any' || ui.modified !== 'any' || ui.favoritesOnly;
+const filtersActive = () => ui.type !== 'any' || ui.modified !== 'any' || ui.favoritesOnly || ui.tags.size > 0;
 
 /** Every filter except type (the type chips show counts for this set). */
 function scopedDocs() {
   let docs = library.docs;
   if (!globalSearch()) docs = inView(docs, ui.view);
   if (ui.favoritesOnly) docs = docs.filter((d) => d.favorite);
+  if (ui.tags.size) docs = docs.filter((d) => [...ui.tags].every((key) => tagged.get(d.id)?.names.has(key)));
   if (ui.modified !== 'any') {
     docs = docs.filter((d) => {
       const days = daysAgo(d);
@@ -508,7 +802,7 @@ function scopedDocs() {
   if (searching()) {
     const words = terms();
     const byText = textHits.query === ui.search.trim() ? textHits.hits : new Map();
-    docs = docs.filter((d) => byText.has(d.id) || words.every((w) => index.haystack.get(d.id).includes(w)));
+    docs = docs.filter((d) => byText.has(d.id) || matchesWords(d, words));
   }
   return docs;
 }
@@ -530,6 +824,7 @@ function clearFilters() {
   ui.type = 'any';
   ui.modified = 'any';
   ui.favoritesOnly = false;
+  ui.tags.clear();
   clearSearch();
   render();
 }
@@ -642,11 +937,12 @@ function renderSidebar() {
     { icon: 'favorites', label: 'Favorites', view: { kind: 'favorites' } },
     { icon: 'recent', label: 'Recently modified', view: { kind: 'recent' } },
   ];
+  if (tagNames.size) items.push({ icon: 'tags', label: 'Tags', view: { kind: 'tags' }, count: tagNames.size });
   $('nav-library').replaceChildren(
     ...items.map((item) =>
       navItem({
         ...item,
-        count: library ? inView(library.docs, item.view).length : undefined,
+        count: item.count ?? (library ? inView(library.docs, item.view).length : undefined),
         active: lib && !globalSearch() && ui.view.kind === item.view.kind,
         onClick: () => {
           clearSearch();
@@ -861,7 +1157,7 @@ function firstFolderMatch() {
 
 function viewTitle() {
   if (ui.view.kind === 'folder') return index.folderById.get(ui.view.id)?.name ?? 'Folder';
-  return { all: 'All notes', favorites: 'Favorites', recent: 'Recently modified' }[ui.view.kind];
+  return { all: 'All notes', favorites: 'Favorites', recent: 'Recently modified', tags: 'Tags' }[ui.view.kind];
 }
 
 // Shows the breadcrumb whole if it fits, else "My files / … / parent /" (or "My files / … /"):
@@ -926,6 +1222,8 @@ function renderHead(scoped) {
     subtitle = `${of(inView(library.docs, ui.view).length)} you starred on the tablet`;
   } else if (ui.view.kind === 'recent') {
     subtitle = `${of(inView(library.docs, ui.view).length)} edited in the past ${RECENT_DAYS} days`;
+  } else if (ui.view.kind === 'tags') {
+    subtitle = `${of(tagged.size)} with tags`;
   } else {
     subtitle =
       librarySource === 'local'
@@ -965,6 +1263,10 @@ function renderHead(scoped) {
   $('favorites-count').textContent = String(scoped.filter((d) => d.favorite).length);
   $('filter-favorites').setAttribute('aria-pressed', String(ui.favoritesOnly));
   $('filter-favorites').hidden = ui.view.kind === 'favorites' && !globalSearch();
+  $('filter-tags').hidden = !tagNames.size || (ui.view.kind === 'tags' && !searching());
+  $('filter-tags').setAttribute('aria-pressed', String(ui.tags.size > 0));
+  $('tags-count').textContent = ui.tags.size ? String(ui.tags.size) : '';
+  renderTagsMenu();
   // Mixed in shows a folder's own notes, sections everything below it: the toggle is for tiles.
   const subfolderToggle = inFolder && !globalSearch() && subfolderMode() === 'tiles' && (index.childFolders.get(ui.view.id) ?? []).length > 0;
   $('filter-subfolders').hidden = !subfolderToggle;
@@ -979,7 +1281,7 @@ function renderHead(scoped) {
   renderViewMenu();
 }
 
-/** The View menu (sizes, grouping, subfolders) and Settings → Library: buttons carry data-value. */
+/** The View menu (sizes, grouping, subfolders) and Settings → Appearance: buttons carry data-value. */
 function renderChoices(group, value, disabled = false) {
   for (const button of group.querySelectorAll('button[data-value]')) {
     const on = button.dataset.value === value;
@@ -1246,6 +1548,7 @@ function card(doc) {
     ]
   );
   const snippet = textMatch(doc);
+  node.querySelector('.note-body').append(...noteTags(doc, { s: 1, m: 2, l: 3 }[ui.thumbSize]));
   if (snippet) node.querySelector('.note-body').append(el('div', { className: 'note-snippet', text: snippet, attrs: { title: 'Found in the text of this note' } }));
   node.addEventListener('click', (event) => toggleSelection(doc, event));
   node.addEventListener('dblclick', () => openReader(doc)); // the two clicks' toggles cancel out
@@ -1274,6 +1577,7 @@ function row(doc) {
   const picture = thumbUrl ? el('img', { className: 'row-thumb', attrs: { src: thumbUrl, alt: '', decoding: 'async', draggable: 'false' } }) : tile(doc.fileType);
   const name = el('span', { className: 'row-name' }, [picture, el('strong', { text: doc.name })]);
   if (doc.favorite) name.append(el('span', { className: 'star', text: '★', attrs: { title: 'Favorite' } }));
+  name.append(...noteTags(doc, 3));
   const snippet = textMatch(doc);
   const nameCell = snippet ? [name, el('div', { className: 'row-snippet', text: snippet, attrs: { title: 'Found in the text of this note' } })] : [name];
   const dot = el('span', { className: 'dot' });
@@ -1320,13 +1624,14 @@ function turnPage(step) {
 function renderResults() {
   renderSelectToggle();
   renderSelectMode();
+  renderTagPanel();
   const { folders, label } = viewFolders();
   const mixed = subfolderMode() === 'mixed' && !searching();
   renderFolderStrip(mixed ? [] : folders, label);
   // A page at a time, if Notes per page says so. A different list starts on its first page.
   const size = ui.pageSize === 'all' ? Infinity : Number(ui.pageSize);
   const pages = Math.max(1, Math.ceil(shown.length / size));
-  const listKey = JSON.stringify([ui.view, ui.search, ui.searchInView, ui.type, ui.modified, ui.favoritesOnly, ui.includeSubfolders, ui.sort, ui.groupBy, ui.subfolders, ui.pageSize]);
+  const listKey = JSON.stringify([ui.view, ui.search, ui.searchInView, [...ui.tags], ui.type, ui.modified, ui.favoritesOnly, ui.includeSubfolders, ui.sort, ui.groupBy, ui.subfolders, ui.pageSize]);
   if (listKey !== lastListKey) ui.listPage = 0;
   lastListKey = listKey;
   ui.listPage = Math.min(Math.max(0, ui.listPage), pages - 1);
@@ -1375,6 +1680,8 @@ function renderResults() {
       ? 'No notes match your search and filters.'
       : ui.view.kind === 'favorites'
         ? 'No favorites yet. Star notes on your tablet and they’ll show up here.'
+        : ui.view.kind === 'tags'
+        ? tagResult ? 'No tags in your .rmdoc backups. Tag notebooks or pages on the tablet, then download them.' : 'Reading your tags…'
         : ui.view.kind === 'folder' && (!$('subfolders').hidden || items.length)
           ? 'No notes directly in this folder.'
           : 'No notes here.';
@@ -1391,6 +1698,8 @@ function renderLibrary() {
     $('page-subtitle').textContent = libraryLoading ? 'Reading your notes from the tablet…' : '';
     $('type-chips').replaceChildren();
     $('subfolders').hidden = true;
+    $('tag-panel').hidden = true;
+    $('filter-tags').hidden = true;
     $('grid').hidden = true;
     $('table-wrap').hidden = true;
     $('empty').hidden = false;
@@ -1475,12 +1784,11 @@ function renderSettingsTabs() {
     tab.setAttribute('aria-selected', String(on));
     tab.tabIndex = on ? 0 : -1;
   }
-  let shown = 0;
   for (const card of $('settings-body').querySelectorAll('.settings-card')) {
     card.hidden = card.dataset.tab !== ui.settingsTab || (card.dataset.subtab !== undefined && card.dataset.subtab !== ui.settingsSubtab);
-    if (!card.hidden) shown++;
   }
-  $('settings-body').dataset.cards = String(shown); // one card: it takes the whole width
+  const page = subtabs.length ? `${ui.settingsTab}-${ui.settingsSubtab}` : ui.settingsTab;
+  for (const column of $('settings-body').querySelectorAll('.settings-column')) column.hidden = column.dataset.page !== page;
   $('settings-body').setAttribute('aria-labelledby', subtabs.length ? `settings-subtab-${ui.settingsSubtab}` : `settings-tab-${ui.settingsTab}`);
 }
 
@@ -1528,13 +1836,18 @@ $('settings-tabs').addEventListener('keydown', (event) => {
 
 function renderSettings() {
   renderSettingsTabs();
-  for (const group of $('library-defaults').querySelectorAll('[data-view-default]')) renderChoices(group, viewDefaults[group.dataset.viewDefault]);
+  for (const group of $('settings-body').querySelectorAll('[data-view-default]')) renderChoices(group, viewDefaults[group.dataset.viewDefault]);
   for (const group of $('sidebar-settings').querySelectorAll('[data-sidebar-setting]')) renderChoices(group, ui[group.dataset.sidebarSetting]);
+  renderZoomDefault();
+  $('side-panel').checked = ui.panelOpen;
+  $('side-panel-note').textContent = `${tagsOn ? 'Tags, related notes and details' : 'Details'}, on the right. Also a button in the note's toolbar.`;
+  renderChoices($('pages-view'), ui.openInGrid ? 'grid' : ui.railOpen ? 'sidebar' : 'hidden');
+  renderTagSettings();
   $('tree-lines').checked = ui.treeLines;
   $('tree-lines').disabled = ui.folderNav !== 'tree';
   $('tree-lines-row').classList.toggle('disabled', ui.folderNav !== 'tree');
   $('tree-lines-note').textContent =
-    ui.folderNav === 'tree' ? 'A line down from each open folder to its last subfolder, to follow the levels.' : 'For the tree: the explorer shows one level at a time.';
+    ui.folderNav === 'tree' ? 'Lines down from open folders, to follow the levels.' : 'For the tree: the explorer shows one level at a time.';
   const state = current;
   if (settingsAddressShown !== state.tabletAddress) {
     $('address').value = state.tabletAddress;
@@ -1548,8 +1861,15 @@ function renderSettings() {
   $('destination').title = state.destination;
   $('skip-unchanged').checked = state.skipUnchanged;
   $('rmdoc-backups').checked = state.rmdocBackups;
+  $('backups-folder-row').hidden = !state.rmdocBackups;
+  $('backups-folder-change').hidden = state.backupsFolder.choice !== 'custom';
+  const beside = state.backupsFolder.choice === 'beside';
+  $('backups-folder-path').textContent = beside ? 'In the same folders as the notes.' : state.backupsFolder.display;
+  $('backups-folder-path').classList.toggle('path', !beside);
+  $('backups-folder-path').title = state.backupsFolder.path;
   $('keep-versions').checked = state.keepVersions;
   $('auto-download').checked = state.autoDownload;
+  $('remember-window').checked = state.rememberWindow;
   renderAutoSync();
 
   // Changing the address or folder mid-download would split one run across two targets.
@@ -1558,7 +1878,8 @@ function renderSettings() {
   const atDefault = state.isDefaultAddress && $('address').value.trim() === state.defaultAddress;
   $('save').disabled = busy;
   $('choose-destination').disabled = busy;
-  for (const id of ['skip-unchanged', 'rmdoc-backups', 'keep-versions', 'auto-download', 'auto-sync', 'auto-sync-minutes']) $(id).disabled = busy;
+  for (const id of ['skip-unchanged', 'rmdoc-backups', 'backups-folder-change', 'keep-versions', 'auto-download', 'auto-sync', 'auto-sync-minutes']) $(id).disabled = busy;
+  renderChoices($('backups-folder'), state.backupsFolder.choice, busy);
   $('reset').disabled = busy || atDefault;
   $('save-log').disabled = !canDownload();
   $('save-log').title = canDownload() ? 'Save the tablet log to a file' : 'Needs the tablet connected, and no download running';
@@ -1570,16 +1891,46 @@ function renderSettings() {
   renderAppearance();
 }
 
+/** Appearance → General → Tags: the switch, and where the tags come from. */
+function renderTagSettings() {
+  $('show-tags').checked = tagsOn;
+  const backupsOn = current.rmdocBackups;
+  $('tags-status').hidden = !tagsOn;
+  const found = tagNames.size ? `${plural(tagNames.size, 'tag')} on ${plural(tagged.size, 'note')}.` : '';
+  let text;
+  if (!backupsOn) text = found ? `${found} New ones need .rmdoc backups, which are off.` : 'They come with .rmdoc backups, which are off.';
+  else if (found) text = `${found} New ones show up after the next download.`;
+  else if (tagResult?.backups) text = `None in your ${plural(tagResult.backups, '.rmdoc backup')} yet. Tag something on the tablet, then download it.`;
+  else text = 'They show up after your next download, with the .rmdoc backups.';
+  $('tags-status-text').textContent = text;
+  $('tags-backups').hidden = backupsOn;
+  $('tags-backups').disabled = Boolean(current.job) && current.job.kind !== 'sync';
+}
+
+/** Appearance → General → Reading: the zoom notes open at. */
+function renderZoomDefault() {
+  const fixed = typeof zoomDefault === 'number';
+  renderChoices($('zoom-default'), fixed ? 'size' : zoomDefault);
+  $('zoom-size-row').hidden = !fixed;
+  if (!fixed) return;
+  const select = $('zoom-size');
+  // A size from the reader's Make Default (after a pinch, say) may not be on the list.
+  const sizes = [...new Set([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, zoomDefault])].sort((a, b) => a - b);
+  select.replaceChildren(...sizes.map((z) => el('option', { text: zoomLabel(z), attrs: { value: String(z) } })));
+  select.value = String(zoomDefault);
+}
+
 /** Saved tablets: the one in use is marked; the others can be switched to. */
 function renderTablets() {
   const { tablets, tabletAddress, job } = current;
   $('tablet-list').hidden = tablets.length === 0;
+  $('tablet-empty').hidden = tablets.length > 0;
   $('tablet-list').replaceChildren(
     ...tablets.map((tablet) => {
       const inUse = tablet.address === tabletAddress;
-      const use = el('button', { text: inUse ? 'In use' : 'Use', attrs: { type: 'button' } });
-      use.disabled = inUse || Boolean(job);
-      use.addEventListener('click', async () => {
+      const use = inUse ? el('span', { className: 'status-pill', text: 'In use' }) : el('button', { text: 'Use', attrs: { type: 'button' } });
+      if (!inUse) use.disabled = Boolean(job);
+      if (!inUse) use.addEventListener('click', async () => {
         const result = await api.useTablet(tablet.address);
         if (result?.error) return setTabletStatus(result.error, 'error');
         settingsAddressShown = null;
@@ -1595,7 +1946,7 @@ function renderTablets() {
     })
   );
   const saved = tablets.find((t) => t.address === tabletAddress);
-  $('tablet-name').placeholder = saved ? `Rename “${saved.name}”` : 'Name for the address above, e.g. Paper Pro';
+  $('tablet-name').placeholder = saved ? `Rename “${saved.name}”` : 'Name for the tablet address, e.g. Paper Pro';
 }
 
 function setTabletStatus(text, kind = '') {
@@ -1658,7 +2009,7 @@ function renderAppearance() {
   themesShown = key;
   const hadFocus = $('theme-groups').contains(document.activeElement);
   const modeText = mode === 'system' ? `your computer is in ${dark ? 'dark' : 'light'} mode` : `the app is set to ${mode}`;
-  $('appearance-subtitle').textContent = `Light or dark, and ${themes.length} colour themes. Each card shows a theme in light and dark; you see the ${dark ? 'dark' : 'light'} one, as ${modeText}.`;
+  $('appearance-subtitle').textContent = `${themes.length} colour themes. Each card shows a theme in light and dark; you see the ${dark ? 'dark' : 'light'} one, as ${modeText}.`;
   const groups = [...themeGroups];
   for (const t of themes) if (!groups.some((g) => g.id === t.group)) groups.push({ id: t.group, name: 'More', description: '' });
   $('theme-groups').replaceChildren(
@@ -1747,9 +2098,22 @@ for (const [id, flag] of [
   ['keep-versions', 'keepVersions'],
   ['auto-download', 'autoDownload'],
   ['auto-sync', 'autoSync'],
+  ['remember-window', 'rememberWindow'],
 ]) {
   $(id).addEventListener('change', () => api.setFlag(flag, $(id).checked));
 }
+/** 'beside', 'subfolder' or 'choose' (asks for a folder). Backups already saved move along. */
+async function changeBackupsFolder(choice) {
+  setFormStatus('backups-folder-status', '');
+  const result = await api.setBackupsFolder(choice);
+  if (result?.error) setFormStatus('backups-folder-status', result.error, 'error');
+  renderSettings(); // cancelled or refused: what's in use stays marked
+}
+$('backups-folder').addEventListener('click', (event) => {
+  const choice = event.target.closest('button[data-value]')?.dataset.value;
+  if (choice) changeBackupsFolder(choice === 'custom' ? 'choose' : choice);
+});
+$('backups-folder-change').addEventListener('click', () => changeBackupsFolder('choose'));
 $('tablet-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const name = $('tablet-name').value.trim();
@@ -1797,7 +2161,7 @@ function renderAutoSync() {
   const last = current.lastSyncAt;
   const ago = last ? Math.round((Date.now() - last) / 60000) : null;
   $('auto-sync-last').textContent =
-    ago === null ? 'New and changed notes are downloaded to the save-to folder.' : ago < 1 ? 'Last checked just now.' : `Last checked ${relative.format(-ago, 'minute')}.`;
+    ago === null ? 'Not checked yet.' : ago < 1 ? 'Last checked just now.' : `Last checked ${relative.format(-ago, 'minute')}.`;
 }
 $('auto-sync-minutes').addEventListener('change', () => api.setSyncMinutes(Number($('auto-sync-minutes').value)));
 
@@ -1840,9 +2204,9 @@ function renderVaultSettings() {
   $('vault-actions-off').hidden = v.enabled;
   $('vault-actions-on').hidden = !v.enabled || converting;
   $('vault-enable').disabled = busy;
-  $('vault-change').hidden = Boolean(v.error);
-  $('vault-retry').hidden = !(v.error || (v.unlocked && v.status !== 'ready'));
-  $('vault-disable').hidden = Boolean(v.error) || v.status === 'decrypting';
+  $('vault-change-row').hidden = Boolean(v.error);
+  $('vault-retry-row').hidden = !(v.error || (v.unlocked && v.status !== 'ready'));
+  $('vault-disable-row').hidden = Boolean(v.error) || v.status === 'decrypting';
   for (const id of ['vault-change', 'vault-retry', 'vault-disable']) $(id).disabled = busy;
   $('vault-remember-row').hidden = !v.enabled || !v.unlocked || !v.canRemember;
   $('vault-remember').checked = v.remembered;
@@ -1856,6 +2220,8 @@ function renderVaultSettings() {
 function renderLockSettings() {
   const lock = current.lock;
   $('lock-enabled').checked = lock.enabled;
+  $('lock-dot').className = `status-dot ${lock.enabled ? 'ok' : ''}`;
+  $('lock-status-text').textContent = lock.enabled ? 'On' : 'Off';
   $('lock-options').hidden = !lock.enabled;
   $('lock-touchid-row').hidden = !lock.touchIdAvailable;
   $('lock-touchid').checked = lock.touchId;
@@ -2311,13 +2677,13 @@ function renderActivity() {
       text = 'Finding notebooks…';
       bar.removeAttribute('value'); // indeterminate
     } else if (job.phase === 'converting' && !job.total) {
-      text = job.kind === 'encrypt' ? 'Encrypting the notes folder…' : 'Decrypting the notes folder…';
+      text = { encrypt: 'Encrypting the notes folder…', decrypt: 'Decrypting the notes folder…' }[job.kind] ?? 'Moving the backups…';
       bar.removeAttribute('value');
     } else if (job.phase === 'combining') {
       text = `Combining into ${job.name}\u2026`;
       bar.removeAttribute('value');
     } else {
-      const verb = { thumbnails: 'Getting thumbnail', upload: 'Uploading', combine: 'Getting PDF', sync: 'Syncing', encrypt: 'Encrypting', decrypt: 'Decrypting' }[job.kind] ?? 'Downloading';
+      const verb = { thumbnails: 'Getting thumbnail', upload: 'Uploading', combine: 'Getting PDF', sync: 'Syncing', encrypt: 'Encrypting', decrypt: 'Decrypting', 'move-backups': 'Moving backup' }[job.kind] ?? 'Downloading';
       text = job.name ? `${verb} ${job.current} of ${job.total}: ${job.name}` : `${verb}s\u2026`;
       bar.max = job.total || 1;
       bar.value = Math.max(0, job.current - 1);
@@ -2338,6 +2704,13 @@ function renderActivity() {
     const done = result.kind === 'encrypt' ? 'Encrypted' : 'Decrypted';
     if (!result.ok) text = `${result.kind === 'encrypt' ? 'Encrypting' : 'Decrypting'} the notes folder didn’t finish: ${result.error}.`;
     else text = `${done} ${plural(s.downloaded, 'file')} in ${where}.`;
+  } else if (result.kind === 'move-backups') {
+    if (!result.ok) text = `Moving the backups didn’t finish: ${result.error}.`;
+    else {
+      text = `Moved ${plural(s.downloaded, '.rmdoc backup')} to ${current.backupsFolder.path === result.destination ? current.backupsFolder.display : result.destination}.`;
+      if (s.failed.length) text += ` ${s.failed.length} couldn’t be moved.`;
+    }
+    $('activity-open').hidden = true; // that button opens the save-to folder
   } else if (result.kind === 'combine') {
     if (!result.ok) text = `Combining failed: ${result.error}.`;
     else if (s.stopped) text = 'Combining stopped. Nothing was saved.';
@@ -2373,6 +2746,7 @@ function renderActivity() {
     if (s.failed.length) parts.push(`${s.failed.length} failed`);
     text = parts.join(', ') + (s.stopped ? ' (stopped early).' : '.');
     if (s.backupsUnavailable) text += ' This tablet can’t export .rmdoc files, so no backups were saved.';
+    if (s.backupsFolderMissing) text += ' The folder for .rmdoc backups isn’t there, so none were saved: connect its drive, or choose another in Settings → Downloads.';
   }
   if (result.kind === 'download' && result.auto === 'sync') text = `Synced with the tablet. ${text}`;
   else if (result.kind === 'download' && result.auto) text = `Tablet connected. ${text}`;
@@ -2410,9 +2784,287 @@ function renderReaderTools() {
   if (!viewer || reading?.state !== 'ready') return;
   sizeEditor(); // an open text box follows the zoom
   $('reader-page').textContent = `Page ${viewer.current} of ${viewer.pageCount}`;
-  $('zoom-fit').textContent = `${Math.round(viewer.scale * 100)}%`;
-  $('zoom-fit').setAttribute('aria-pressed', String(viewer.zoom === 'fit'));
-  $('zoom-fit').title = viewer.zoom === 'fit' ? 'Fitting the width (⌘0)' : 'Fit width (⌘0)';
+  $('zoom-level').textContent = `${Math.round(viewer.scale * 100)}%`;
+  $('zoom-level').title = `Zoom: ${zoomLabel(viewer.zoom)}. Click for more`;
+  const zoom = validZoom(viewer.zoom, 'page');
+  if (!viewer.pinching && zoom !== lastZoom) {
+    lastZoom = zoom;
+    prefs.set('lastZoom', zoom);
+  }
+  renderZoomMenu();
+  renderPanel();
+}
+
+function renderZoomMenu() {
+  if (!viewer) return;
+  const zoom = validZoom(viewer.zoom, 'page');
+  for (const group of $('zoom-menu').querySelectorAll('[role="radiogroup"]')) renderChoices(group, String(zoom));
+  $('zoom-default-note').textContent = `Notes open at ${zoomLabel(zoomDefault)}.`;
+  $('zoom-make-default').disabled = zoom === zoomDefault;
+}
+
+/** The open note's tags; its page tags only if they're of the version that's open. */
+function readerTags() {
+  const info = tagged.get(reading?.doc.id);
+  if (!info) return null;
+  const byPage = !info.old || reading.outdated;
+  return { names: info.names, pages: byPage ? info.pages : new Map(), byPage };
+}
+
+/** The page strip and grid: a page's tags under its number (the strip has room for how many). */
+function tagRail() {
+  const pages = readerTags()?.pages;
+  for (const { n, button } of viewer.railItems) {
+    const names = pages?.get(n) ?? [];
+    button.querySelector('.rail-tags')?.remove();
+    button.setAttribute('aria-label', names.length ? `Page ${n}, tagged ${names.join(', ')}` : `Page ${n}`);
+    button.title = names.join(', ');
+    if (!names.length) continue;
+    const max = names.length === 4 ? 4 : 3;
+    button.append(
+      el('span', { className: 'rail-tags' }, [
+        el('span', { className: 'rail-tag-count' }, [el('span', { html: ICONS.tags }), document.createTextNode(String(names.length))]),
+        ...names.slice(0, max).map((name) => el('span', { className: 'tag page-tag', text: name })),
+        ...(names.length > max ? [el('span', { className: 'tag-more', text: `+${names.length - max}` })] : []),
+      ])
+    );
+  }
+}
+
+// The side panel, on the right: Tags, Related and Details. In a narrow window it lies over the
+// pages, and only opens when asked to.
+const PANEL_WIDTH = { standard: 300, min: 240, max: 560 }; // px
+const narrowReader = matchMedia('(max-width: 1000px)'); // = the panel's in app.css
+const panelWidth = (width) => Math.round(Math.min(PANEL_WIDTH.max, Math.max(PANEL_WIDTH.min, Number(width) || PANEL_WIDTH.standard)));
+const PANEL_TABS = ['tags', 'related', 'details'];
+
+function panelShown() {
+  return reading?.state === 'ready' && Boolean(narrowReader.matches ? reading.panelOver : ui.panelOpen);
+}
+
+function showPanel(on) {
+  if (reading?.state !== 'ready') return;
+  if (narrowReader.matches) reading.panelOver = on;
+  else {
+    ui.panelOpen = on;
+    prefs.set('readerPanel', on);
+  }
+  renderReader();
+}
+
+function setPanelWidth(width) {
+  ui.panelWidth = panelWidth(width);
+  prefs.set('readerPanelWidth', ui.panelWidth);
+  renderPanel();
+}
+
+/** The tab shown: with tags off, there's only Details. */
+const panelTab = () => (!tagsOn ? 'details' : PANEL_TABS.includes(ui.panelTab) ? ui.panelTab : 'tags');
+
+function setPanelTab(tab) {
+  ui.panelTab = tab;
+  prefs.set('readerPanelTab', tab);
+  $('panel-body').scrollTop = 0;
+  renderPanel();
+}
+
+function renderPanel() {
+  const open = panelShown();
+  $('reader-panel').hidden = !open;
+  $('reader-panel-toggle').hidden = reading?.state !== 'ready';
+  $('reader-panel-toggle').setAttribute('aria-pressed', String(open));
+  $('reader-panel-toggle').title = `${open ? 'Hide' : 'Show'} ${tagsOn ? 'tags and details' : 'details'} (I)`;
+  $('reader-panel-toggle').setAttribute('aria-label', $('reader-panel-toggle').title);
+  if (!open || !viewer) return;
+  const width = panelWidth(ui.panelWidth);
+  $('reader-panel').style.width = `${width}px`;
+  for (const [name, value] of [['valuenow', width], ['valuemin', PANEL_WIDTH.min], ['valuemax', PANEL_WIDTH.max]]) $('panel-grip').setAttribute(`aria-${name}`, String(value));
+  const tab = panelTab();
+  for (const button of $('panel-tabs').children) {
+    const on = button.dataset.panel === tab;
+    button.hidden = !tagsOn && button.dataset.panel !== 'details';
+    button.setAttribute('aria-selected', String(on));
+    button.tabIndex = on ? 0 : -1;
+  }
+  for (const name of PANEL_TABS) $(`panel-${name}`).hidden = name !== tab;
+  // Drawn again only when something in it changed: scrolling pages shouldn't take the focus from it.
+  const page = tab === 'tags' ? viewer.current : null;
+  const drawn = [tab, tagsVersion, page, reading.pages, reading.outdated, $('panel-find').value, reading.details, current.status];
+  if (reading.panelDrawn?.every((value, i) => value === drawn[i])) return;
+  reading.panelDrawn = drawn;
+  if (tab === 'tags') renderPanelTags();
+  else if (tab === 'related') renderPanelRelated();
+  else renderPanelDetails();
+}
+
+const panelTagChip = (name, on = false) => {
+  const button = tagChip(name, { key: tagKey(name), on, title: `Show every note tagged ${name}` });
+  button.removeAttribute('aria-pressed'); // it goes there, it isn't a switch
+  button.addEventListener('click', () => openTag(tagKey(name)));
+  return button;
+};
+
+/** The notebook's own tags, the current page's, and the pages of every tag. */
+function renderPanelTags() {
+  const info = readerTags();
+  const fill = (id, names) => {
+    $(id).parentElement.hidden = !names.length;
+    $(id).replaceChildren(...names.map((name) => panelTagChip(name)));
+  };
+  const all = [...(info?.names.values() ?? [])].sort((a, b) => collator.compare(a.name, b.name));
+  fill('panel-tags-note', all.filter((t) => t.whole).map((t) => t.name));
+  $('panel-tags-here').textContent = `Page ${viewer.current}`;
+  fill('panel-tags-page', info?.pages.get(viewer.current) ?? []);
+
+  const onPages = all.filter((t) => t.pages.length);
+  $('panel-tags-list').parentElement.hidden = !onPages.length;
+  $('panel-find-box').hidden = onPages.length < 10;
+  const find = onPages.length < 10 ? '' : fold($('panel-find').value.trim());
+  const rows = onPages.filter((t) => fold(t.name).includes(find));
+  $('panel-tags-list').replaceChildren(
+    ...rows.map((t) => {
+      const pages = info.byPage ? t.pages.filter((n) => n <= viewer.pageCount) : [];
+      return el('div', { className: 'reader-tag' }, [panelTagChip(t.name), el('span', { className: 'tag-pages' }, pageButtons(pages, 12, goToPage))]);
+    })
+  );
+  if (!rows.length) $('panel-tags-list').append(el('span', { className: 'muted', text: 'No tag by that name' }));
+  $('panel-tags-old').hidden = !info || info.byPage;
+  $('panel-tags-none').hidden = all.length > 0;
+  $('panel-tags-how').hidden = !all.length;
+  $('panel-tags-none').textContent = current.rmdocBackups
+    ? 'No tags on this note. Add them on the tablet, then download it again.'
+    : 'No tags here. They come with .rmdoc backups, which are off: turn them on in Settings → Downloads.';
+}
+
+/**
+ * Notes that share tags with this one: [{ doc, shared: [name] }], the closest first. A tag that few
+ * notes have says more than one that's everywhere.
+ */
+function relatedNotes(id, max = 12) {
+  const mine = tagged.get(id)?.names;
+  if (!mine) return [];
+  const counts = new Map([...mine.keys()].map((key) => [key, 0]));
+  for (const { names } of tagged.values()) for (const key of counts.keys()) if (names.has(key)) counts.set(key, counts.get(key) + 1);
+  const weight = (key) => Math.log((tagged.size + 1) / counts.get(key));
+  const found = [];
+  for (const [other, { names }] of tagged) {
+    const shared = other === id ? [] : [...mine.keys()].filter((key) => names.has(key)).sort((a, b) => weight(b) - weight(a));
+    if (shared.length) found.push({ doc: index.docById.get(other), shared: shared.map((key) => tagNames.get(key)), score: shared.reduce((sum, key) => sum + weight(key), 0) });
+  }
+  return found.sort((a, b) => b.score - a.score || collator.compare(a.doc.name, b.doc.name)).slice(0, max);
+}
+
+function renderPanelRelated() {
+  const related = relatedNotes(reading.doc.id);
+  $('panel-related').replaceChildren(
+    el('p', { className: 'muted', text: related.length ? 'Notes with the most tags in common, rare ones first.' : 'No other note shares a tag with this one.' }),
+    ...related.map(({ doc, shared }) => {
+      const picture = local[doc.id]?.thumb
+        ? el('img', { className: 'row-thumb', attrs: { src: local[doc.id].thumb, alt: '', decoding: 'async', draggable: 'false' } })
+        : tile(doc.fileType);
+      const names = shared.slice(0, 3).join(', ') + (shared.length > 3 ? ` +${shared.length - 3}` : '');
+      const button = el('button', { className: 'related-note', attrs: { type: 'button', title: `${doc.name}\n${folderLabel(doc)}\nIn common: ${shared.join(', ')}` } }, [
+        picture,
+        el('span', { className: 'related-text' }, [el('strong', { text: doc.name }), el('span', { className: 'muted', text: folderLabel(doc) }), el('span', { className: 'related-tags', text: names })]),
+      ]);
+      button.addEventListener('click', () => openReader(doc));
+      return button;
+    })
+  );
+}
+
+function sizeLabel(bytes) {
+  if (bytes < 1000) return `${bytes} bytes`;
+  const [value, unit] = bytes < 1e6 ? [bytes / 1e3, 'KB'] : [bytes / 1e6, 'MB'];
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${unit}`;
+}
+
+/** Asks the main process where the open note is saved; the panel shows it when it's known. */
+async function loadDetails() {
+  const mine = reading;
+  const result = await api.noteDetails(mine.doc.id);
+  if (reading !== mine) return;
+  mine.details = result;
+  renderPanel();
+}
+
+function renderPanelDetails() {
+  const { doc, details } = reading;
+  const facts = (rows) =>
+    el('dl', { className: 'facts' }, rows.filter(([, value]) => value).flatMap(([name, value]) => [el('dt', { text: name }), typeof value === 'string' ? el('dd', { text: value }) : el('dd', {}, [value])]));
+  const folder = el('button', { className: 'link', text: folderLabel(doc), attrs: { type: 'button', title: 'Show folder' } });
+  folder.addEventListener('click', () => {
+    if (!closeReader()) return;
+    clearSearch();
+    setView(doc.parentId ? { kind: 'folder', id: doc.parentId } : { kind: 'all' });
+  });
+  const saved = (which, name) => {
+    const file = details?.[which];
+    if (!file) return null;
+    const show = el('button', { className: 'link', text: 'Show in Folder', attrs: { type: 'button' } });
+    show.addEventListener('click', async () => {
+      const result = await api.revealNote(doc.id, which);
+      if (result?.error) alert(result.error);
+    });
+    return el('div', { className: 'saved-file' }, [
+      el('strong', { text: file.size === null ? name : `${name} · ${sizeLabel(file.size)}` }),
+      el('span', { className: 'muted path', text: file.path }),
+      show,
+    ]);
+  };
+  const files = [saved('pdf', 'PDF'), saved('backup', '.rmdoc backup')].filter(Boolean);
+  const savedAt = details?.savedAt && !Number.isNaN(Date.parse(details.savedAt)) ? dateFormat.format(new Date(details.savedAt)) : '';
+  $('panel-details').replaceChildren(
+    facts([
+      ['Folder', folder],
+      ['Type', typeLabel(doc.fileType)],
+      ['Pages', reading.pages ? String(reading.pages) : ''],
+      ['Modified', fullDate(doc)],
+      ['Last open', doc.lastPage ? `Page ${doc.lastPage}` : ''],
+      ['Favorite', doc.favorite ? 'Yes' : ''],
+      ['Downloaded', savedAt],
+    ]),
+    el('div', { className: 'panel-section' }, [
+      el('strong', { text: 'On this computer' }),
+      ...(files.length ? files : [el('span', { className: 'muted', text: details ? details.error ?? 'Not downloaded. Download saves it to your notes folder.' : 'Looking…' })]),
+    ])
+  );
+}
+
+/** To a page of the open note, from the side panel. */
+function goToPage(n) {
+  if (narrowReader.matches && reading.panelOver) showPanel(false); // it covers the pages
+  if (gridShown()) showGrid(false);
+  viewer.goTo(n);
+}
+
+// The grid of a note's pages is the page strip, laid over the pages (.reader-rail.grid).
+const GRID_THUMB_WIDTH = 190; // px, = .reader-rail.grid .rail-thumb in app.css
+
+function gridShown() {
+  return reading?.state === 'ready' && (reading.pages ?? 0) > 1 && reading.grid && !annot;
+}
+
+function showGrid(on) {
+  if (!reading || (on && annot)) return;
+  reading.grid = on;
+  reading.gridFirst &&= on; // opened on the grid, and still there: Esc closes the note
+  renderReader();
+  viewer?.revealCurrent();
+  if (gridShown()) $('reader-rail').querySelector('.rail-page.current')?.focus({ preventScroll: true });
+  else $('reader-pages').focus({ preventScroll: true });
+}
+
+/** Arrow keys, Home and End move between the grid's pages (Enter opens one, as for any button). */
+function moveInGrid(key) {
+  const pages = [...$('reader-rail').querySelectorAll('.rail-page')];
+  const columns = pages.filter((p) => p.offsetTop === pages[0].offsetTop).length;
+  const focused = pages.indexOf(document.activeElement);
+  const at = focused >= 0 ? focused : viewer.current - 1;
+  const to = { ArrowRight: at + 1, ArrowLeft: at - 1, ArrowDown: at + columns, ArrowUp: at - columns, Home: 0, End: pages.length - 1 }[key];
+  if (to === undefined) return false;
+  pages[to]?.focus();
+  return true;
 }
 
 function renderReaderDownload() {
@@ -2458,11 +3110,21 @@ function renderReader() {
     .filter(Boolean)
     .join(' · ');
   const multiPage = ready && (reading.pages ?? 0) > 1;
+  const grid = gridShown();
   $('reader-pages').hidden = !ready;
-  $('reader-rail').hidden = !multiPage || !ui.railOpen;
-  $('reader-rail-toggle').hidden = !multiPage;
-  $('reader-rail-toggle').setAttribute('aria-pressed', String(ui.railOpen));
-  $('reader-rail-toggle').title = ui.railOpen ? 'Hide pages' : 'Show pages';
+  $('reader-pages').inert = grid; // it's under the grid
+  $('reader-rail').hidden = !multiPage || !(ui.railOpen || grid);
+  $('reader-rail').classList.toggle('grid', grid);
+  viewer?.setThumbWidth(grid ? GRID_THUMB_WIDTH : undefined);
+  $('reader-views').hidden = !multiPage;
+  const strip = ui.railOpen && !grid;
+  $('reader-rail-toggle').setAttribute('aria-pressed', String(strip));
+  $('reader-rail-toggle').title = strip ? 'Hide the page sidebar' : 'Pages in a sidebar';
+  $('reader-grid-toggle').setAttribute('aria-pressed', String(grid));
+  $('reader-grid-toggle').disabled = Boolean(annot);
+  $('reader-grid-toggle').title = grid ? 'Back to the page (G)' : 'All pages in a grid (G)';
+  $('reader-grid-toggle').setAttribute('aria-label', $('reader-grid-toggle').title);
+  $('reader-zoom').hidden = grid;
   $('reader-rail-toggle').setAttribute('aria-label', $('reader-rail-toggle').title);
   $('reader-state').hidden = ready;
   $('reader-tools').hidden = !ready;
@@ -2485,6 +3147,11 @@ function renderReader() {
   $('reader-spinner').hidden = state !== 'loading';
   $('reader-action').hidden = ready;
 
+  if (ready && reading.pages && reading.tagsOf !== tagged) {
+    reading.tagsOf = tagged;
+    tagRail();
+  }
+  renderPanel();
   if (ready) {
     renderReaderTools();
     renderReaderDownload();
@@ -2507,12 +3174,14 @@ function renderReader() {
   }
 }
 
-async function openReader(doc) {
+/** Opens a note; with `page`, at that page. */
+async function openReader(doc, page = null) {
   if (jobRunning()) return alert('Wait for the download to finish.');
   if (!stopAnnotating()) return;
   // Without the tablet, the main process opens the copy saved on this computer, if any.
   viewer?.close();
-  const mine = { doc, state: 'loading' };
+  const onGrid = ui.openInGrid && page === null;
+  const mine = { doc, page, state: 'loading', grid: onGrid, gridFirst: onGrid };
   reading = mine;
   readerDownloadAt = null;
   renderReader();
@@ -2533,11 +3202,12 @@ async function openReader(doc) {
   if (reading !== mine) return;
   if (file.error) return fail(file.error);
 
-  // Show the page area first, so the viewer can measure it for fit-to-width.
+  // Show the page area first, so the viewer can measure it to fit the pages.
   Object.assign(mine, { state: 'ready', file: result.path, outdated: Boolean(result.outdated) });
   renderReader();
   await pdfViewReady();
   viewer ??= new window.PdfView($('reader-pages'), { onChange: renderReaderTools, rail: $('reader-rail') });
+  viewer.zoom = zoomDefault === 'last' ? lastZoom : zoomDefault;
   try {
     mine.pages = await viewer.open(file.bytes);
   } catch (err) {
@@ -2546,8 +3216,11 @@ async function openReader(doc) {
   }
   if (reading !== mine) return;
   renderReader();
+  if (page !== null) viewer.goTo(page);
   viewer.revealCurrent();
-  $('reader-pages').focus();
+  if (gridShown()) showGrid(true);
+  else $('reader-pages').focus();
+  loadDetails();
   if (!local[doc.id]?.thumb) refreshLocal(); // it now has a PDF here
 }
 
@@ -2556,6 +3229,7 @@ function closeReader() {
   if (!reading) return true;
   if (!stopAnnotating()) return false;
   if (reading.state === 'loading') api.cancelOpenNote();
+  if ($('zoom-menu').matches(':popover-open')) $('zoom-menu').hidePopover();
   reading = null;
   readerDownloadAt = null;
   clearInterval(readerTimer);
@@ -2573,7 +3247,7 @@ $('reader-dark').addEventListener('click', () => {
 $('reader-action').addEventListener('click', () => {
   if (!reading) return;
   if (reading.state === 'loading') closeReader();
-  else openReader(reading.doc);
+  else openReader(reading.doc, reading.page);
 });
 $('reader-external').addEventListener('click', () => reading?.file && api.openExternally(reading.file));
 
@@ -2653,14 +3327,88 @@ async function exportPng() {
 }
 $('reader-png').addEventListener('click', exportPng);
 $('reader-rail-toggle').addEventListener('click', () => {
-  ui.railOpen = !ui.railOpen;
+  ui.railOpen = gridShown() || !ui.railOpen; // from the grid: to the page, with the sidebar
   prefs.set('readerRail', ui.railOpen);
+  if (reading) reading.grid = false;
   renderReader();
   if (ui.railOpen) viewer?.revealCurrent();
 });
+$('reader-grid-toggle').addEventListener('click', () => showGrid(!gridShown()));
+$('reader-rail').addEventListener('click', (event) => {
+  const page = gridShown() && event.target.closest('.rail-page');
+  if (!page) return;
+  showGrid(false);
+  requestAnimationFrame(() => viewer?.goTo(Number(page.dataset.page))); // now that the page has its room
+});
 $('zoom-in').addEventListener('click', () => viewer?.zoomIn());
 $('zoom-out').addEventListener('click', () => viewer?.zoomOut());
-$('zoom-fit').addEventListener('click', () => viewer?.setZoom('fit'));
+$('zoom-menu').addEventListener('click', (event) => {
+  const value = event.target.closest('button[data-value]')?.dataset.value;
+  if (value) viewer?.setZoom(Number(value) || value);
+});
+$('zoom-make-default').addEventListener('click', () => {
+  if (!viewer) return;
+  setZoomDefault(viewer.zoom);
+  renderZoomMenu();
+});
+$('reader-panel-toggle').addEventListener('click', () => showPanel(!panelShown()));
+$('panel-close').addEventListener('click', () => {
+  showPanel(false);
+  $('reader-panel-toggle').focus();
+});
+$('panel-find').addEventListener('input', renderPanel);
+narrowReader.addEventListener('change', () => renderReader());
+$('panel-tabs').addEventListener('click', (event) => {
+  const tab = event.target.closest('[data-panel]')?.dataset.panel;
+  if (tab) setPanelTab(tab);
+});
+$('panel-tabs').addEventListener('keydown', (event) => {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  event.stopPropagation(); // not to the next page
+  const tabs = [...$('panel-tabs').children].filter((b) => !b.hidden);
+  const next = tabs[(tabs.findIndex((b) => b.dataset.panel === panelTab()) + step + tabs.length) % tabs.length];
+  setPanelTab(next.dataset.panel);
+  next.focus();
+});
+// Dragging the panel's edge resizes it; so do ← and → on it. Double-click: the standard width.
+$('panel-grip').addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  const grip = $('panel-grip');
+  const right = $('reader-panel').getBoundingClientRect().right;
+  grip.setPointerCapture(event.pointerId);
+  grip.classList.add('dragging');
+  const move = (e) => {
+    // Kept as it goes: the pages fit themselves to the new width, and that draws the panel again.
+    ui.panelWidth = panelWidth(right - e.clientX);
+    renderPanel();
+  };
+  const end = () => {
+    grip.removeEventListener('pointermove', move);
+    grip.removeEventListener('pointerup', end);
+    grip.removeEventListener('pointercancel', end);
+    grip.classList.remove('dragging');
+    setPanelWidth(ui.panelWidth);
+  };
+  grip.addEventListener('pointermove', move);
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+});
+$('panel-grip').addEventListener('dblclick', () => setPanelWidth(null));
+$('panel-grip').addEventListener('keydown', (event) => {
+  const step = { ArrowLeft: 20, ArrowRight: -20 }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  event.stopPropagation();
+  setPanelWidth(panelWidth(ui.panelWidth) + step);
+});
+$('zoom-open-settings').addEventListener('click', () => {
+  $('zoom-menu').hidePopover();
+  openSettings('appearance', 'general');
+  $('reading-settings').scrollIntoView({ block: 'nearest' });
+});
 $('reader-download').addEventListener('click', async () => {
   if (!reading) return;
   readerDownloadAt = Date.now();
@@ -2743,6 +3491,7 @@ function annotating() {
 
 function startAnnotating() {
   if (!viewer || reading?.state !== 'ready' || annot) return;
+  reading.grid = false; // annotating is on the pages
   const color = {};
   const size = {};
   for (const tool of ANNOT_TOOLS) {
@@ -3423,6 +4172,7 @@ function onState(state) {
   else if (downloadEnded && state.lastResult?.kind === 'upload' && state.lastResult.summary?.downloaded) loadLibrary();
   else if (libraryChanged && state.status === 'ok') loadLibrary(true); // also refreshes thumbnails
   else if (downloadEnded || folderChanged || notesOpened) refreshLocal();
+  if (downloadEnded && reading?.state === 'ready') loadDetails();
 }
 
 // ---------------------------------------------------------------------------
@@ -3440,7 +4190,7 @@ $('search').addEventListener('keydown', (event) => {
     render();
   }
 });
-$('search').title = `Search note and folder names (${navigator.userAgent.includes('Mac') ? '\u2318F' : 'Ctrl+F'})`;
+$('search').title = `Search names, folders, tags and the text in notes. #word looks in tags (${navigator.userAgent.includes('Mac') ? '\u2318F' : 'Ctrl+F'})`;
 
 document.addEventListener('keydown', (event) => {
   // The lock and password screens have the keyboard to themselves.
@@ -3449,7 +4199,7 @@ document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closeDialog();
     return;
   }
-  if ($('view-menu').matches(':popover-open')) return; // Escape closes it, and nothing else
+  if ($('view-menu').matches(':popover-open') || $('tags-menu').matches(':popover-open')) return; // Escape closes it, and nothing else
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'l' && current?.lock.enabled) {
     event.preventDefault();
     return api.lockNow();
@@ -3472,6 +4222,15 @@ document.addEventListener('keydown', (event) => {
       return event.shiftKey ? redo() : undo();
     }
     if (annot && !mod && !event.altKey && TOOL_KEYS[key]) return setTool(TOOL_KEYS[key]);
+    if (event.key === 'Escape' && $('reader').querySelector('.view-menu:popover-open')) return; // closes the menu
+    if (gridShown()) {
+      if (event.key === 'Escape' && !reading.gridFirst) return showGrid(false);
+      if (!mod && moveInGrid(event.key)) return event.preventDefault();
+      if (mod && ['=', '+', '-', '0', '1', '2'].includes(key)) return event.preventDefault(); // zoom is for the pages
+    }
+    if (key === 'g' && !mod && !event.altKey && !annot && reading.pages > 1) return showGrid(!gridShown());
+    if (key === 'i' && !mod && !event.altKey) return showPanel(!panelShown());
+    if (event.key === 'Escape' && narrowReader.matches && panelShown()) return showPanel(false);
     if (event.key === 'Escape') return annot ? setTool('browse') : closeReader();
     if (mod && (key === '=' || key === '+')) {
       event.preventDefault();
@@ -3481,9 +4240,10 @@ document.addEventListener('keydown', (event) => {
       event.preventDefault();
       return viewer?.zoomOut();
     }
-    if (mod && key === '0') {
+    const zoomKey = { 0: 'page', 1: 1, 2: 'width' }[key];
+    if (mod && zoomKey) {
       event.preventDefault();
-      return viewer?.setZoom('fit');
+      return viewer?.setZoom(zoomKey);
     }
     if (mod && key === 'p') {
       event.preventDefault();
@@ -3525,6 +4285,41 @@ $('filter-favorites').addEventListener('click', () => {
   ui.favoritesOnly = !ui.favoritesOnly;
   render();
 });
+$('tags-menu').addEventListener('toggle', (event) => {
+  if (event.newState !== 'open') return;
+  $('tags-menu-find').value = '';
+  renderTagsMenu();
+  $('tags-menu-find').focus();
+});
+$('tags-menu-find').addEventListener('input', renderTagsMenu);
+$('tags-menu-clear').addEventListener('click', clearTags);
+$('tags-menu-all').addEventListener('click', () => {
+  $('tags-menu').hidePopover();
+  clearSearch();
+  setView({ kind: 'tags' });
+});
+$('tag-sort').addEventListener('click', (event) => {
+  const value = event.target.closest('button[data-value]')?.dataset.value;
+  if (!value) return;
+  ui.tagSort = value;
+  prefs.set('tagSort', value);
+  renderTagPanel();
+});
+$('tag-find').addEventListener('input', () => {
+  ui.tagFind = $('tag-find').value;
+  renderTagPanel();
+});
+$('tag-find').addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' && event.key !== 'Escape') return;
+  event.preventDefault();
+  event.stopPropagation();
+  // Enter picks the first tag found (or drops it, if it was picked).
+  const first = event.key === 'Enter' && ui.tagFind.trim() ? $('tag-cloud').querySelector('.tag')?.dataset.tag : null;
+  if (event.key === 'Enter' && !first) return;
+  if (event.key === 'Escape' && !ui.tagFind) return event.target.blur();
+  ui.tagFind = event.target.value = '';
+  first ? pickTag(first) : renderTagPanel();
+});
 $('filter-subfolders').addEventListener('click', () => {
   ui.includeSubfolders = !ui.includeSubfolders;
   render();
@@ -3545,7 +4340,7 @@ for (const layout of VIEW_CHOICES.layout) {
     render();
   });
 }
-// The View menu: for this window; "Make default" keeps it (Settings → Library has the rest).
+// The View menu: for this window; "Make default" keeps it (Settings → Appearance has the rest).
 $('view-menu').addEventListener('click', (event) => {
   const button = event.target.closest('button[data-value]');
   const key = button?.closest('[data-view-option]')?.dataset.viewOption;
@@ -3562,8 +4357,8 @@ $('view-open-settings').addEventListener('click', () => {
   $('view-menu').hidePopover();
   openSettings('appearance', 'general');
 });
-// Settings → Library: the defaults. A change shows at once, as well as at the next start.
-$('library-defaults').addEventListener('click', (event) => {
+// Settings → Appearance → General: the library's defaults. A change shows at once, as well as at the next start.
+$('settings-body').addEventListener('click', (event) => {
   const button = event.target.closest('button[data-value]');
   const key = button?.closest('[data-view-default]')?.dataset.viewDefault;
   if (!key) return;
@@ -3581,6 +4376,35 @@ $('sidebar-settings').addEventListener('click', (event) => {
   prefs.set(key, ui[key]);
   render();
 });
+// Settings → Appearance → General → Reading: for the next note opened.
+$('zoom-default').addEventListener('click', (event) => {
+  const value = event.target.closest('button[data-value]')?.dataset.value;
+  if (!value) return;
+  if (value !== 'size') setZoomDefault(value);
+  else if (typeof zoomDefault !== 'number') setZoomDefault(1);
+  renderZoomDefault();
+});
+$('pages-view').addEventListener('click', (event) => {
+  const value = event.target.closest('button[data-value]')?.dataset.value;
+  if (!value) return;
+  ui.openInGrid = value === 'grid';
+  prefs.set('readerGrid', ui.openInGrid);
+  if (value !== 'grid') {
+    ui.railOpen = value === 'sidebar'; // the same as the reader's sidebar button
+    prefs.set('readerRail', ui.railOpen);
+  }
+  renderSettings();
+});
+$('side-panel').addEventListener('change', () => {
+  ui.panelOpen = $('side-panel').checked;
+  prefs.set('readerPanel', ui.panelOpen);
+});
+$('zoom-size').addEventListener('change', () => {
+  setZoomDefault(Number($('zoom-size').value));
+  renderZoomDefault();
+});
+$('show-tags').addEventListener('change', () => setTagsOn($('show-tags').checked));
+$('tags-backups').addEventListener('click', () => api.setFlag('rmdocBackups', true));
 $('tree-lines').addEventListener('change', () => {
   ui.treeLines = $('tree-lines').checked;
   prefs.set('treeLines', ui.treeLines);

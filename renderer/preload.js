@@ -51,6 +51,9 @@ if (location.protocol === 'file:') {
     tabletThumbnails: (docs) => ipcRenderer.invoke('thumbs:tablet', docs),
     saveText: (doc, text) => ipcRenderer.invoke('text:save', doc, text),
     searchText: (query) => ipcRenderer.invoke('text:search', query),
+    tags: () => ipcRenderer.invoke('tags:list'),
+    noteDetails: (id) => ipcRenderer.invoke('note:details', id),
+    revealNote: (id, which) => ipcRenderer.invoke('note:reveal', id, which),
     combine: (docs) => ipcRenderer.invoke('combine:start', docs),
     saveAnnotations: (request) => ipcRenderer.invoke('annotate:save', request),
     showAnnotatedCopy: () => ipcRenderer.invoke('annotate:show'),
@@ -70,5 +73,6 @@ if (location.protocol === 'file:') {
     resetAddress: () => ipcRenderer.invoke('address:reset'),
     chooseDestination: () => ipcRenderer.invoke('destination:choose'),
     openDestination: () => ipcRenderer.invoke('destination:open'),
+    setBackupsFolder: (choice) => ipcRenderer.invoke('backups:folder', choice),
   });
 }

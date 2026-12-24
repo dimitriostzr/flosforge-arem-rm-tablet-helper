@@ -13,16 +13,18 @@ const path = require('node:path');
 const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, safeStorage, shell, systemPreferences } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, safeStorage, screen, shell, systemPreferences } = require('electron');
 
 const { RemarkableClient, DEFAULT_BASE_URL, UPLOAD_TYPES, normalizeAddress } = require('./src/remarkable');
-const { exportDocuments, fetchPdf, savedCopies, savedFile, localLibrary, markGoneFromTablet } = require('./src/sync');
+const { exportDocuments, fetchPdf, savedCopies, savedFile, savedDetails, localLibrary, markGoneFromTablet, moveBackups } = require('./src/sync');
 const { sanitizeFileName } = require('./src/sanitize');
 const { Config, FLAGS, SYNC_MINUTES } = require('./src/config');
+const { windowBounds, MIN_SIZE } = require('./src/windowstate');
 const vault = require('./src/vault');
-const { PlainStore, EncryptedStore, convertFolder } = require('./src/store');
+const { PlainStore, EncryptedStore, backupLocation, convertFolder, BACKUPS_DIR, VERSIONS_DIR } = require('./src/store');
 const applock = require('./src/applock');
 const { TextIndex } = require('./src/textindex');
+const { TagIndex } = require('./src/tags');
 const { combinePdfs } = require('./src/combine');
 const { parseAnnotations, annotatePdf } = require('./src/annotate');
 const { THEMES, GROUPS, themeById } = require('./src/themes');
@@ -57,6 +59,7 @@ const client = new RemarkableClient();
 let tabletAddress = DEFAULT_BASE_URL; // effective address; set from config at startup
 let config;
 let textIndex; // text inside notes with a PDF here, for search (userData/text)
+let tagIndex; // tags in the .rmdoc backups (userData/tags)
 // "Download everything when the tablet connects": armed until it has run for this connection.
 let autoDownloadArmed = true;
 // Thumbnails from the tablet (GET /thumbnail/{ID}): null until one answers, false if the
@@ -65,7 +68,7 @@ let tabletThumbs = { supported: null, misses: 0 };
 
 const state = {
   status: 'checking', // 'checking' | 'ok' | 'busy' | 'offline' (see RemarkableClient.probe)
-  // { kind: 'download' | 'sync' | 'thumbnails' | 'upload' | 'combine' | 'encrypt' | 'decrypt',
+  // { kind: 'download' | 'sync' | 'thumbnails' | 'upload' | 'combine' | 'encrypt' | 'decrypt' | 'move-backups',
   //   phase: 'listing' | 'downloading' | 'combining' | 'converting', current, total, name, stopping }
   job: null,
   reading: null, // { id, name, startedAt } while a note is exported for the reader
@@ -112,10 +115,12 @@ function snapshot() {
     showWelcome: config ? !config.data.welcomed : false,
     skipUnchanged: config?.skipUnchanged ?? true,
     rmdocBackups: config?.rmdocBackups ?? false,
+    backupsFolder: backupsSnapshot(),
     keepVersions: config?.keepVersions ?? false,
     autoDownload: config?.autoDownload ?? false,
     autoSync: config?.autoSync ?? false,
     autoSyncMinutes: config?.autoSyncMinutes ?? 5,
+    rememberWindow: config?.rememberWindow ?? true,
     syncMinutesChoices: SYNC_MINUTES,
     lastSyncAt: state.lastSyncAt,
     libraryStamp: state.libraryStamp,
@@ -127,6 +132,15 @@ function snapshot() {
     lock: lockSnapshot(),
     vault: vaultSnapshot(),
   };
+}
+
+/** Where .rmdoc backups go: { choice: 'beside' | 'subfolder' | 'custom', path, display }. */
+function backupsSnapshot() {
+  const destDir = config?.destination ?? '';
+  const { dir, prefix } = backupLocation(destDir, config?.backupsFolder);
+  const folder = dir ?? path.join(destDir, prefix.slice(0, -1));
+  const choice = !prefix ? 'beside' : prefix === `${BACKUPS_DIR}/` ? 'subfolder' : 'custom';
+  return { choice, path: folder, display: displayPath(folder) };
 }
 
 function lockSnapshot() {
@@ -966,10 +980,11 @@ function notesBlocked() {
 function notesStore() {
   const { header, folderKey, error } = vaultState;
   if (error) throw new VaultLockedError(`The notes folder's encryption can't be read (${error})`);
-  if (!header) return new PlainStore(config.destination);
+  const { backupsFolder } = config;
+  if (!header) return new PlainStore(config.destination, { backupsFolder });
   if (!folderKey) throw new VaultLockedError();
   if (header.status !== 'ready') throw new VaultLockedError('The notes folder is still being encrypted or decrypted');
-  return new EncryptedStore(config.destination, { folderKey, names: header.names, tempDir: vaultTempDir() });
+  return new EncryptedStore(config.destination, { folderKey, names: header.names, tempDir: vaultTempDir(), backupsFolder });
 }
 
 /** The key for the app's caches of note content, while the notes folder is encrypted and unlocked. */
@@ -1028,12 +1043,15 @@ async function syncCacheMode() {
   if (header && !folderKey) return; // wait for the password
   const mode = header ? `vault:${header.id}` : 'plain';
   const key = cacheKey();
-  textIndex.setCodec(key ? { suffix: vault.SUFFIX, encode: (b) => vault.seal(key, b), decode: (b) => vault.open(key, b) } : null);
+  const codec = key ? { suffix: vault.SUFFIX, encode: (b) => vault.seal(key, b), decode: (b) => vault.open(key, b) } : null;
+  textIndex.setCodec(codec);
+  tagIndex.setCodec(codec);
   if ((config.data.cacheMode ?? 'plain') === mode) return; // (none recorded: plain, as before encryption existed)
   console.log(`Emptying the caches (${config.data.cacheMode ?? 'plain'} -> ${mode})`);
   const userData = app.getPath('userData');
-  await Promise.all(['previews', 'thumbnails', 'text'].map((dir) => fsp.rm(path.join(userData, dir), { recursive: true, force: true })));
-  textIndex.setCodec(textIndex.codec); // forget what was loaded
+  await Promise.all(['previews', 'thumbnails', 'text', 'tags'].map((dir) => fsp.rm(path.join(userData, dir), { recursive: true, force: true })));
+  textIndex.setCodec(codec); // forget what was loaded
+  tagIndex.setCodec(codec);
   readablePaths.clear();
   config.data.cacheMode = mode;
   await config.save();
@@ -1111,8 +1129,9 @@ function resumeConversion() {
 async function runConvertJob(kind) {
   const destDir = config.destination;
   const { header, folderKey } = vaultState;
-  const encrypted = new EncryptedStore(destDir, { folderKey, names: header.names, tempDir: vaultTempDir() });
-  const plain = new PlainStore(destDir);
+  const { backupsFolder } = config;
+  const encrypted = new EncryptedStore(destDir, { folderKey, names: header.names, tempDir: vaultTempDir(), backupsFolder });
+  const plain = new PlainStore(destDir, { backupsFolder });
   const [from, to] = kind === 'encrypt' ? [plain, encrypted] : [encrypted, plain];
   const result = { kind, destination: destDir };
   setJob({ kind, phase: 'converting', current: 0, total: 0, name: null, stopping: false });
@@ -1144,9 +1163,17 @@ async function runConvertJob(kind) {
   }
 }
 
+/** Encrypting and decrypting include the .rmdoc backups, so their own folder has to be there. */
+async function checkBackupsFolder() {
+  const { dir } = backupLocation(config.destination, config.backupsFolder);
+  if (!dir || (await fsp.stat(dir).then((s) => s.isDirectory(), () => false))) return;
+  throw new Error(`The folder for .rmdoc backups isn’t there (${displayPath(dir)}). Connect its drive, or choose another folder in Settings → Downloads`);
+}
+
 async function enableEncryption(password, names, remember) {
   if (vaultState.header || vaultState.error) throw new Error('The notes folder is already encrypted');
   vault.checkPassword(password);
+  await checkBackupsFolder();
   const destDir = config.destination;
   if (!config.data.destination) await config.setDestination(destDir); // fix the default here, like a download
   const { header, folderKey } = await vault.createVault(password, names);
@@ -1161,6 +1188,7 @@ async function disableEncryption(password) {
   const { header } = vaultState;
   if (!header) throw new Error('The notes folder isn’t encrypted');
   const folderKey = await vault.unlockVault(header, password);
+  await checkBackupsFolder();
   vaultState.header = { ...header, status: 'decrypting' };
   await vault.writeVault(config.destination, vaultState.header);
   vaultState.folderKey = folderKey;
@@ -1276,12 +1304,46 @@ function lockDown(win) {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 }
 
+const WINDOW_SAVE_DELAY_MS = 800; // after the last move or resize
+let windowSaveTimer = null;
+
+/** Notes where the window is, for the next start (Settings → Appearance → Window). */
+function noteWindowState() {
+  if (!config?.rememberWindow || !mainWindow || mainWindow.isDestroyed()) return false;
+  const fullScreen = mainWindow.isFullScreen();
+  // macOS has no maximized state, only a window zoomed to a size: that size is what to keep.
+  const maximized = !IS_MAC && mainWindow.isMaximized();
+  const bounds = IS_MAC && !fullScreen ? mainWindow.getBounds() : mainWindow.getNormalBounds();
+  config.windowState = { ...bounds, maximized, fullScreen };
+  return true;
+}
+
+/** Saved shortly after each change too, in case the app never gets to close its window. */
+function saveWindowStateSoon() {
+  clearTimeout(windowSaveTimer);
+  windowSaveTimer = setTimeout(() => {
+    if (noteWindowState()) config.save().catch((err) => console.error('Could not save the window position', err));
+  }, WINDOW_SAVE_DELAY_MS);
+}
+
+function saveWindowStateNow() {
+  clearTimeout(windowSaveTimer);
+  try {
+    if (noteWindowState()) config.saveNow();
+  } catch (err) {
+    console.error('Could not save the window position', err);
+  }
+}
+
 function createMainWindow() {
+  const saved = config.rememberWindow ? config.windowState : null;
+  const main = screen.getPrimaryDisplay();
+  const displays = [main, ...screen.getAllDisplays().filter((d) => d.id !== main.id)];
+  const bounds = windowBounds(saved, displays.map((d) => d.workArea));
   mainWindow = new BrowserWindow({
-    width: 1240,
-    height: 800,
-    minWidth: 860,
-    minHeight: 560,
+    ...bounds,
+    minWidth: MIN_SIZE.width,
+    minHeight: MIN_SIZE.height,
     title: 'FlosForge ArEm Buddy',
     icon: APP_ICON, // Linux/Windows window icon (macOS uses the bundle's .icns)
     show: false,
@@ -1289,7 +1351,17 @@ function createMainWindow() {
     webPreferences: securePreferences(),
   });
   lockDown(mainWindow);
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  // Windows sizes a new window by the main screen's scale: set it again now it's on its own.
+  if (!IS_MAC && bounds.x !== undefined) mainWindow.setBounds(bounds);
+  mainWindow.once('ready-to-show', () => {
+    if (saved?.maximized) mainWindow.maximize();
+    mainWindow.show();
+    if (saved?.fullScreen) mainWindow.setFullScreen(true);
+    for (const change of ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) {
+      mainWindow.on(change, saveWindowStateSoon);
+    }
+  });
+  mainWindow.on('close', saveWindowStateNow);
   mainWindow.on('close', confirmCloseDuringDownload);
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -1323,6 +1395,21 @@ function confirmCloseDuringDownload(event) {
   // Encrypting or decrypting picks up where it left off next time: no need to ask.
   if (!state.job || ['encrypt', 'decrypt'].includes(state.job.kind)) return;
   event.preventDefault();
+  if (state.job.kind === 'move-backups') {
+    const choice = dialog.showMessageBoxSync(mainWindow, {
+      type: 'warning',
+      buttons: ['Keep Open', 'Quit Anyway'],
+      defaultId: 0,
+      cancelId: 0,
+      message: 'The .rmdoc backups are still being moved.',
+      detail: 'Quitting now leaves the rest in the old folder. The next download saves new copies in the new one.',
+    });
+    if (choice === 1) {
+      quitConfirmed = true;
+      app.quit();
+    }
+    return;
+  }
   const choice = dialog.showMessageBoxSync(mainWindow, {
     type: 'warning',
     buttons: ['Keep Downloading', 'Quit Anyway'],
@@ -1374,6 +1461,68 @@ async function chooseDestination(parentWindow) {
   return { encrypted: Boolean(vaultState.header), carried };
 }
 
+/**
+ * Changes where .rmdoc backups go: 'beside' (next to the PDFs), 'subfolder' (_backups in the
+ * save-to folder) or 'choose' (asks for a folder). The ones already saved move there.
+ */
+async function changeBackupsFolder(choice, parentWindow) {
+  const busy = () => (state.job ? { error: 'Wait for the current job to finish.' } : null);
+  if (busy()) return busy();
+  let folder = null;
+  if (choice === 'subfolder') {
+    folder = BACKUPS_DIR;
+  } else if (choice === 'choose') {
+    const { canceled, filePaths } = await dialog.showOpenDialog(parentWindow, {
+      title: 'Choose where to save the .rmdoc backups',
+      buttonLabel: 'Choose',
+      defaultPath: backupsSnapshot().path,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (canceled || !filePaths[0]) return {};
+    if (busy()) return busy();
+    const { dir, prefix } = backupLocation(config.destination, filePaths[0]);
+    if (prefix.split('/')[0].toLowerCase() === VERSIONS_DIR) return { error: `${VERSIONS_DIR} is for older versions. Choose another folder.` };
+    folder = dir ?? (prefix.slice(0, -1) || null);
+  } else if (choice !== 'beside') {
+    throw new Error('Unknown choice');
+  }
+  if (folder === config.backupsFolder) return {};
+
+  const { header, folderKey, error } = vaultState;
+  if (error || (header && !folderKey)) return { error: notesBlocked() };
+  // An encryption that couldn't finish, perhaps for want of the old folder: nothing can be
+  // moved now, but another folder lets it finish.
+  if (header && header.status !== 'ready') {
+    await config.setBackupsFolder(folder);
+    broadcast();
+  } else {
+    await launch(() => runMoveBackupsJob(folder));
+  }
+  return {};
+}
+
+/** Saves the setting, then moves the backups. One job, so no download can start in between. */
+async function runMoveBackupsJob(folder) {
+  const from = notesStore();
+  setJob({ kind: 'move-backups', phase: 'converting', current: 0, total: 0, name: null, stopping: false });
+  let result = { kind: 'move-backups', destination: null };
+  try {
+    await markingGone;
+    await config.setBackupsFolder(folder);
+    result = { ...result, destination: backupsSnapshot().path };
+    const { total, moved, failed } = await moveBackups({ from, to: notesStore(), onProgress: (p) => setJob({ ...state.job, ...p }) });
+    if (!total) return; // no backups yet: nothing to report
+    console.log('Backups moved', { total, moved, failed: failed.length });
+    const summary = { total, downloaded: moved, unchanged: 0, failed: failed.map((f) => ({ id: f.name, ...f })), stopped: false };
+    state.lastResult = { ...result, ok: true, summary, at: Date.now() };
+  } catch (err) {
+    console.error('Could not move the backups', err);
+    state.lastResult = { ...result, ok: false, error: describeError(err), summary: null, at: Date.now() };
+  } finally {
+    setJob(null);
+  }
+}
+
 /** Switches to a new tablet address and re-checks the connection there. */
 function applyTabletAddress(address) {
   if (address === tabletAddress) return;
@@ -1403,8 +1552,11 @@ const NEEDS_NOTES = new Set([
   'note:open',
   'note:read',
   'note:external',
+  'note:details',
+  'note:reveal',
   'text:save',
   'text:search',
+  'tags:list',
   'combine:start',
 ]);
 
@@ -1486,6 +1638,22 @@ function registerIpc() {
   handle('note:read', async (_event, file) => {
     if (!readablePaths.has(file)) throw new Error('Unknown file');
     return { bytes: new Uint8Array(await readNoteBytes(file)) };
+  });
+
+  // The reader's Details: where the note and its backup are saved here.
+  handle('note:details', async (_event, id) => {
+    if (!isNoteId(id)) throw new Error('Bad note');
+    const { pdf, backup, savedAt } = await savedDetails(notesStore(), id);
+    const shown = (saved) => saved && { path: displayPath(saved.file), size: saved.size };
+    return { pdf: shown(pdf), backup: shown(backup), savedAt };
+  });
+
+  handle('note:reveal', async (_event, id, which) => {
+    if (!isNoteId(id) || !['pdf', 'backup'].includes(which)) throw new Error('Bad note');
+    const saved = (await savedDetails(notesStore(), id))[which];
+    if (!saved) return { error: 'That file isn’t there any more.' };
+    shell.showItemInFolder(saved.file);
+    return {};
   });
 
   // An encrypted note opens as a decrypted copy in the temp folder, deleted when the app quits.
@@ -1572,6 +1740,11 @@ function registerIpc() {
     if (!FLAGS.includes(name)) throw new Error('Unknown setting');
     await config.setFlag(name, value === true);
     if (name === 'autoSync') scheduleSync(SYNC_FIRST_DELAY_MS);
+    if (name === 'rememberWindow') {
+      if (!config.rememberWindow) config.windowState = null;
+      else noteWindowState();
+      await config.save();
+    }
     broadcast();
     return {};
   });
@@ -1760,6 +1933,9 @@ function registerIpc() {
   });
 
   handle('text:search', async (_event, query) => ({ hits: await textIndex.search(String(query ?? '').slice(0, 500)) }));
+
+  // Tags put on notebooks and pages on the tablet, from the .rmdoc backups.
+  handle('tags:list', () => tagIndex.list(notesStore()));
 
   handle('combine:start', async (event, docs) => {
     await yieldSync();
@@ -1968,6 +2144,10 @@ function registerIpc() {
     return chooseDestination(BrowserWindow.fromWebContents(event.sender));
   });
   handle('destination:open', () => openDestination());
+  handle('backups:folder', async (event, choice) => {
+    await yieldSync();
+    return changeBackupsFolder(choice, BrowserWindow.fromWebContents(event.sender));
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -2004,6 +2184,7 @@ if (!app.requestSingleInstanceLock()) {
     console.log(`FlosForge ArEm Buddy ${APP_VERSION} on ${process.platform} ${process.getSystemVersion?.() ?? ''}, Electron ${process.versions.electron}, tablet address ${process.env.RM_HOST || '(saved)'}`);
     config = await new Config(app.getPath('userData')).load();
     textIndex = new TextIndex(path.join(app.getPath('userData'), 'text'));
+    tagIndex = new TagIndex(path.join(app.getPath('userData'), 'tags'));
     nativeTheme.themeSource = config.appearance.mode;
     // RM_HOST (e.g. a mock tablet, see test/mock-tablet.js) overrides the saved address for
     // this session only; saving an address in Settings replaces it.

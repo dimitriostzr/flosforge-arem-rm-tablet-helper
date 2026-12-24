@@ -8,11 +8,13 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL('../node_modules/pdfjs-dist/build/
 
 const GAP = 16; // px between pages; matches .pdf-page margin in app.css
 const PAD = 28; // horizontal padding inside the scroller
-const ZOOM_STEPS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-const MIN_ZOOM = 0.25; // pinching: as far out as fit width goes, and as far in as the steps
+const PAD_BOTTOM = 40; // and below the last page
+const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const MIN_ZOOM = 0.25; // pinching: as far out as fitting goes, and as far in as the steps
 const MAX_ZOOM = 3;
 const PINCH_SETTLE_MS = 150; // pages are redrawn sharp once the fingers stop
 const KEEP_RENDERED = 2; // viewport-heights above/below that stay rendered
+const LONG_PAGE = 2; // fit page: a page over this many times the usual height scrolls instead
 const RAIL_WIDTH = 108; // px: thumbnail width in the page strip (matches .rail-thumb in app.css)
 
 class PdfView {
@@ -22,16 +24,17 @@ class PdfView {
     this.rail = rail;
     this.railItems = [];
     this.railQueue = [];
+    this.thumbWidth = RAIL_WIDTH;
     this.onChange = onChange;
     this.doc = null;
     this.pages = []; // { page, base: {width, height}, el, canvas, task, scale }
-    this.zoom = 'fit'; // 'fit' (fit width) or a number
+    this.zoom = 'page'; // 'page' (fit a whole page), 'width' (fit the width) or a number
     this.current = 1;
     this.generation = 0;
     this.onScroll = () => this.#schedule();
-    // Fit-width pages re-fit when the view's width changes (window resize, page strip shown or
+    // Fitted pages re-fit when the view's size changes (window resize, page strip shown or
     // hidden), keeping the same spot in view.
-    this.resizeObserver = new ResizeObserver(() => this.zoom === 'fit' && this.pages.length && this.#layout(this.#anchor()));
+    this.resizeObserver = new ResizeObserver(() => typeof this.zoom !== 'number' && this.pages.length && this.#layout(this.#anchor()));
     // A trackpad pinch arrives as wheel events with ctrlKey set (so does Ctrl + scroll wheel).
     // Each event's deltaY is -100 × ln(scale change), the convention Chromium uses for pinches.
     scroller.addEventListener(
@@ -117,15 +120,16 @@ class PdfView {
     return p.viewport1.convertToPdfPoint(x, y);
   }
 
-  /** The scale actually in use (fit width resolves to a number). */
+  /** The scale actually in use (fitting resolves to a number). */
   get scale() {
-    return this.zoom === 'fit' ? this.#fitScale() : this.zoom;
+    return typeof this.zoom === 'number' ? this.zoom : this.#fitScale();
   }
 
   setZoom(zoom) {
     const anchor = this.#anchor();
     this.zoom = zoom;
     this.#layout(anchor);
+    if (zoom === 'page') this.goTo(this.current); // the whole page, not the end of one and the start of the next
   }
 
   zoomIn() {
@@ -189,8 +193,17 @@ class PdfView {
 
   #fitScale() {
     const widest = Math.max(1, ...this.pages.map((p) => p.base.width));
-    const available = this.scroller.clientWidth - PAD * 2;
-    return Math.min(3, Math.max(0.25, available / widest));
+    let scale = (this.scroller.clientWidth - PAD * 2) / widest;
+    if (this.zoom === 'page' && this.pages.length) {
+      // By the tallest page, but not one that's far longer than the usual (the median): it would
+      // shrink all the others.
+      const heights = this.pages.map((p) => p.base.height).sort((a, b) => a - b);
+      const usual = heights[Math.floor((heights.length - 1) / 2)];
+      const tallest = heights.findLast((h) => h <= usual * LONG_PAGE);
+      const around = heights.length === 1 ? GAP * 2 + PAD_BOTTOM : GAP * 2; // a single page doesn't scroll
+      scale = Math.min(scale, (this.scroller.clientHeight - around) / Math.max(1, tallest));
+    }
+    return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale));
   }
 
   /** Where we are, as page + fraction, so zooming keeps the same spot in view. */
@@ -297,7 +310,7 @@ class PdfView {
       label.textContent = String(n);
       button.append(thumb, label);
       button.addEventListener('click', () => this.goTo(n));
-      return { n, page: p.page, button, thumb, canvas: null, task: null, wanted: false };
+      return { n, page: p.page, button, thumb, canvas: null, task: null, wanted: false, drawn: 0 };
     });
     this.rail.replaceChildren(...this.railItems.map((item) => item.button));
     this.rail.scrollTop = 0;
@@ -331,10 +344,11 @@ class PdfView {
     try {
       while (this.railQueue.length && generation === this.generation) {
         const item = this.railQueue.shift();
-        if (!item.wanted || item.canvas) continue;
+        const width = this.thumbWidth;
+        if (!item.wanted || (item.canvas && item.drawn >= width)) continue;
         const ratio = window.devicePixelRatio || 1;
         const base = item.page.getViewport({ scale: 1 });
-        const viewport = item.page.getViewport({ scale: (RAIL_WIDTH * ratio) / base.width });
+        const viewport = item.page.getViewport({ scale: (width * ratio) / base.width });
         const canvas = document.createElement('canvas');
         canvas.width = Math.floor(viewport.width);
         canvas.height = Math.floor(viewport.height);
@@ -350,12 +364,26 @@ class PdfView {
           item.task = null;
         }
         if (generation !== this.generation || !item.wanted) continue;
+        item.canvas?.remove();
         item.canvas = canvas;
+        item.drawn = width;
         item.thumb.append(canvas);
       }
     } finally {
       this.railBusy = false;
     }
+  }
+
+  /** How wide the strip shows its thumbnails (as a grid, larger): redraws those too small for it. */
+  setThumbWidth(width = RAIL_WIDTH) {
+    if (width === this.thumbWidth) return;
+    this.thumbWidth = width;
+    for (const item of this.railItems) {
+      if (!item.task && !(item.canvas && item.drawn < width)) continue;
+      if (item.wanted && !this.railQueue.includes(item)) this.railQueue.push(item);
+      item.task?.cancel();
+    }
+    this.#drainRail(this.generation);
   }
 
   /** Highlights the current page in the strip and keeps it in view. */

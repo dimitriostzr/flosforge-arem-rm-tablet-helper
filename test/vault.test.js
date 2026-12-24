@@ -4,17 +4,16 @@ const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fsp = require('node:fs/promises');
-const os = require('node:os');
 const path = require('node:path');
 
 const vault = require('../src/vault');
 const { PlainStore, EncryptedStore, convertFolder, MANIFEST_NAME, SEALED_MANIFEST, TEMP_SUFFIX } = require('../src/store');
-const { syncAll, exportDocuments, fetchPdf, savedCopies, savedFile, localLibrary } = require('../src/sync');
+const { syncAll, exportDocuments, fetchPdf, savedCopies, savedFile, localLibrary, moveBackups } = require('../src/sync');
 const { RemarkableClient } = require('../src/remarkable');
-const { createMockTablet, fakePdf } = require('./mock-tablet');
+const { createMockTablet, fakePdf, fakeRmdoc } = require('./mock-tablet');
 
 const FAST = { probeTimeoutMs: 300, listTimeoutMs: 1000, responseTimeoutMs: 1000, stallTimeoutMs: 300 };
-const tmpDir = () => fsp.mkdtemp(path.join(os.tmpdir(), 'arem-vault-test-'));
+const { tmpDir } = require('./tmp');
 const allFiles = async (dir) =>
   (await fsp.readdir(dir, { recursive: true }).catch(() => []))
     .map((f) => f.split(path.sep).join('/'))
@@ -234,6 +233,56 @@ describe('encrypted downloads against a mock tablet', () => {
     });
   }
 
+  for (const names of ['hidden', 'visible']) {
+    test(`a backups folder outside the save-to folder is encrypted, moved and decrypted along (${names} names)`, async () => {
+      const [one, two] = ['one', 'two'].map((d) => path.join(path.dirname(dest), d));
+      for (const dir of [one, two]) await fsp.mkdir(dir);
+      await fsp.writeFile(path.join(one, 'mine.rmdoc'), 'not ours');
+      const plain = (backupsFolder) => new PlainStore(dest, { backupsFolder });
+      const enc = (backupsFolder) => new EncryptedStore(dest, { folderKey, names, tempDir, backupsFolder });
+      const options = { client, rmdoc: true, keepVersions: true };
+      await syncAll({ ...options, store: plain(one) });
+      Object.assign(doc('id-0001'), { ModifiedClient: '2026-02-01T00:00:00Z', rmdoc: fakeRmdoc('Secret plan', 2) });
+      await syncAll({ ...options, store: plain(one) });
+      const before = await filesOnly(one);
+      assert.equal(before.length, 4); // two backups, an older version, and mine.rmdoc
+
+      await fsp.rename(one, `${one}-unplugged`);
+      await assert.rejects(convertFolder({ from: plain(one), to: enc(one) }), /isn’t there/);
+      assert.ok(await plain(one).hasManifest(), 'nothing was touched');
+      await fsp.rename(`${one}-unplugged`, one);
+
+      const sealed = async (dir) => {
+        for (const f of await filesOnly(dir)) {
+          if (f === 'mine.rmdoc') continue;
+          assert.ok(vault.isSealed(await fsp.readFile(path.join(dir, f))), `${f} is encrypted`);
+          if (names === 'hidden') assert.match(f, /^[0-9a-f]{40}\.arem$/);
+        }
+      };
+      assert.deepEqual((await convertFolder({ from: plain(one), to: enc(one) })).failed, []);
+      await sealed(one);
+      assert.equal((await filesOnly(one)).length, 4);
+
+      assert.deepEqual(await moveBackups({ from: enc(one), to: enc(two) }), { total: 3, moved: 3, failed: [] });
+      assert.deepEqual(await filesOnly(one), ['mine.rmdoc']);
+      await sealed(two);
+      tablet.requests.length = 0;
+      await syncAll({ ...options, store: enc(two) });
+      assert.deepEqual(tablet.requests.filter((r) => r.startsWith('/download/')), []);
+      doc('id-0002').ModifiedClient = '2026-02-02T00:00:00Z';
+      doc('id-0002').rmdoc = fakeRmdoc('Ideas', 2);
+      await syncAll({ ...options, store: enc(two) }); // a new one lands encrypted too
+      await sealed(two);
+
+      assert.deepEqual((await convertFolder({ from: enc(two), to: plain(two) })).failed, []);
+      const files = await filesOnly(two);
+      assert.equal(files.length, 4);
+      assert.ok(!files.some((f) => f.endsWith('.arem')), files.join(', '));
+      assert.deepEqual(await fsp.readFile(path.join(two, 'Work', 'Ideas.rmdoc')), fakeRmdoc('Ideas', 2));
+      assert.equal(await fsp.readFile(path.join(one, 'mine.rmdoc'), 'utf8'), 'not ours');
+    });
+  }
+
   test('convertFolder() leaves the old manifest when a file fails, so it can be finished later', async () => {
     const plain = new PlainStore(dest);
     await syncAll({ client, destDir: dest });
@@ -289,6 +338,11 @@ describe('config: sync, lock and remembered keys', () => {
     const config = await new Config(dir).load();
     assert.equal(config.autoSync, false);
     assert.equal(config.autoSyncMinutes, 5);
+    assert.equal(config.backupsFolder, null);
+    await config.setBackupsFolder('_backups');
+    assert.equal((await new Config(dir).load()).backupsFolder, '_backups');
+    await config.setBackupsFolder(null);
+    assert.equal((await new Config(dir).load()).backupsFolder, null);
     assert.deepEqual(config.lock, { passcode: null, touchId: false, idleMinutes: 5, onSleep: true });
     await config.setFlag('autoSync', true);
     await config.setAutoSyncMinutes(15);

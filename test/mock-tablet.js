@@ -14,6 +14,7 @@
 // Run standalone:  npm run mock-tablet   then   npm run start:mock
 
 const http = require('node:http');
+const zlib = require('node:zlib');
 
 function fakePdf(title, version = 1) {
   return Buffer.from(
@@ -26,6 +27,39 @@ function fakePdf(title, version = 1) {
 /** A stand-in .rmdoc: starts like a zip, as the real thing does. */
 function fakeRmdoc(title, version = 1) {
   return Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from(` ${title} v${version}\n`, 'utf8')]);
+}
+
+/** A real .rmdoc, as far as tags go: a zip with a page's ink and `content` as "<id>.content". */
+function rmdocWith(content, id = '0f3c') {
+  const files = [
+    [`${id}/page.rm`, Buffer.from('reMarkable .lines file, version=6')],
+    [`${id}.content`, Buffer.from(JSON.stringify(content))],
+  ];
+  const parts = [];
+  const directory = [];
+  let offset = 0;
+  for (const [name, data] of files) {
+    const packed = zlib.deflateRawSync(data);
+    const about = Buffer.alloc(26); // from "version needed" to "extra length": the same in both headers
+    about.writeUInt16LE(20, 0);
+    about.writeUInt16LE(8, 4);
+    about.writeUInt32LE(zlib.crc32?.(data) ?? 0, 10);
+    about.writeUInt32LE(packed.length, 14);
+    about.writeUInt32LE(data.length, 18);
+    about.writeUInt16LE(Buffer.byteLength(name), 22);
+    const tail = Buffer.alloc(14); // comment, disk, attributes, then where the file starts
+    tail.writeUInt32LE(offset, 10);
+    parts.push(Buffer.from('PK\x03\x04', 'latin1'), about, Buffer.from(name), packed);
+    directory.push(Buffer.from('PK\x01\x02\x14\x00', 'latin1'), about, tail, Buffer.from(name));
+    offset += 30 + Buffer.byteLength(name) + packed.length;
+  }
+  const list = Buffer.concat(directory);
+  const end = Buffer.alloc(18);
+  end.writeUInt16LE(files.length, 4);
+  end.writeUInt16LE(files.length, 6);
+  end.writeUInt32LE(list.length, 8);
+  end.writeUInt32LE(offset, 12);
+  return Buffer.concat([...parts, list, Buffer.from('PK\x05\x06', 'latin1'), end]);
 }
 
 // A 1x1 PNG.
@@ -198,7 +232,7 @@ function createMockTablet({
   });
 }
 
-module.exports = { createMockTablet, fakePdf, fakeRmdoc, TINY_PNG };
+module.exports = { createMockTablet, fakePdf, fakeRmdoc, rmdocWith, TINY_PNG };
 
 if (require.main === module) {
   const docs = [

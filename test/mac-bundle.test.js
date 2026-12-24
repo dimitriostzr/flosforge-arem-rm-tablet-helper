@@ -1,9 +1,10 @@
 'use strict';
 
+const { tmpDir } = require('./tmp');
+
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { prepareMacApp, makeUuidUnique, addInfo } = require('../scripts/mac-bundle.cjs');
 
@@ -52,7 +53,7 @@ function fat(thin) {
 }
 
 const uuidAt = (data, slice = 0) => data.subarray(slice + 32 + 24 + 8, slice + 32 + 24 + 24);
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mac-bundle-'));
+const tmp = () => tmpDir('mac-bundle-');
 
 describe('mac bundle', () => {
   test('gives an executable a stable UUID of its own', () => {
