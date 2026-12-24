@@ -9,10 +9,11 @@
 // page counts and the reader look real. Runs under Electron; main.js is loaded as usual.
 
 const { app, BrowserWindow, nativeTheme } = require('electron');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createMockTablet } = require('../test/mock-tablet');
+const { createMockTablet, rmdocWith } = require('../test/mock-tablet');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'docs', 'screenshots');
@@ -128,6 +129,29 @@ const day = 86400000;
 const now = Date.now();
 const ago = (d) => new Date(now - d * day).toISOString();
 
+// Tags, as on the tablet: on the notebook, and by page number.
+const TAGS = {
+  n01: { notebook: ['Planning'], pages: { 1: ['Goals'], 3: ['To do'], 4: ['To do', 'Calls'] } },
+  n02: { notebook: ['Client A'], pages: { 1: ['Decisions'], 2: ['Sketch'], 3: ['To do'] } },
+  n03: { pages: { 1: ['Decisions', 'To do'] } },
+  n04: { notebook: ['Client A', 'Planning'], pages: { 1: ['Sketch'], 4: ['Sketch', 'Goals'] } },
+  n05: { notebook: ['Exam'], pages: { 1: ['Definitions'], 2: ['Diagram', 'Entropy'], 3: ['Entropy'], 5: ['Formula', 'Entropy', 'Ask', 'Exam'], 8: ['Formula', 'Ask'] } },
+  n06: { notebook: ['Exam'], pages: { 2: ['Formula', 'Entropy'], 3: ['Ask'] } },
+  n08: { pages: { 2: ['Places'], 5: ['Places', 'Food'] } },
+  n10: { notebook: ['Food'], pages: {} },
+  n11: { pages: { 1: ['Definitions'], 3: ['To do'] } },
+};
+
+/** A notebook's .content: its pages and tags. */
+function contentOf({ ID, pages }) {
+  const { notebook: names = [], pages: byPage = {} } = TAGS[ID] ?? {};
+  return {
+    cPages: { pages: Array.from({ length: pages }, (_, i) => ({ id: `p${i + 1}` })) },
+    tags: names.map((name) => ({ name })),
+    pageTags: Object.entries(byPage).flatMap(([page, tags]) => tags.map((name) => ({ name, pageId: `p${page}` }))),
+  };
+}
+
 const LIBRARY = [
   { ID: 'f-work', VissibleName: 'Work', Type: 'CollectionType' },
   { ID: 'f-meet', VissibleName: 'Meetings', Type: 'CollectionType', Parent: 'f-work' },
@@ -154,7 +178,7 @@ const LIBRARY = [
 ].map((d, i) =>
   d.Type === 'CollectionType'
     ? d
-    : { fileType: 'notebook', ...d, body: notebook(d.VissibleName.replace(/\.(pdf|epub)$/, ''), 1000 + i * 17, d.pages, d.kind) }
+    : { rmdoc: rmdocWith(contentOf(d)), fileType: 'notebook', ...d, body: notebook(d.VissibleName.replace(/\.(pdf|epub)$/, ''), 1000 + i * 17, d.pages, d.kind) }
 );
 
 // ---------------------------------------------------------------------------
@@ -230,7 +254,7 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'arem-shots-'));
 app.setPath('userData', path.join(profile, 'data'));
 fs.mkdirSync(path.join(profile, 'data'), { recursive: true });
-fs.writeFileSync(path.join(profile, 'data', 'config.json'), JSON.stringify({ destination: path.join(profile, 'PDFs') }));
+fs.writeFileSync(path.join(profile, 'data', 'config.json'), JSON.stringify({ destination: path.join(profile, 'PDFs'), rmdocBackups: true }));
 nativeTheme.themeSource = 'light';
 
 // No tablet thumbnails: the mock's are 1x1 placeholders; the cards draw page 1 from the PDFs.
@@ -242,7 +266,9 @@ app.whenReady().then(async () => {
   await tablet.start();
   try {
     await until(`document.querySelectorAll("#grid .note").length === ${LIBRARY.filter((d) => !d.Type).length}`);
+    win().setIgnoreMouseEvents(true); // the real cursor, passing over it, would draw and hover too
     win().setContentSize(1360, 860); // wide enough for the toolbar on one line
+    await appearance('light', 'ink'); // whatever this computer is set to
     await shot('welcome');
     await js('document.getElementById("welcome-ok").click()');
 
@@ -251,7 +277,15 @@ app.whenReady().then(async () => {
     await until('!document.getElementById("activity").hidden && document.getElementById("stop").hidden', 60000);
     await until(`document.querySelectorAll("#grid .note img.note-image").length === ${LIBRARY.filter((d) => !d.Type).length}`, 60000);
     await js('document.getElementById("activity-dismiss").click()');
+    await until('tagNames.size > 0');
     await shot('library');
+
+    // Every tag, and the notes and pages with one of them
+    await clickText('#nav-library .nav-item', 'Tags');
+    await js(`[...document.querySelectorAll('#tag-cloud .tag')].find((t) => t.innerText.startsWith('To do')).click()`);
+    await shot('tags');
+    await js('clearFilters()');
+    await clickText('#nav-library .nav-item', 'All notes');
 
     await clickText('#nav-folders .nav-item', 'Studies');
     await js(`[...document.querySelectorAll('#nav-folders .nav-item')].find((b) => b.innerText.includes('Studies')).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
@@ -269,6 +303,16 @@ app.whenReady().then(async () => {
     await until('document.querySelectorAll("#reader-rail canvas").length >= 4 && document.querySelectorAll("#reader-pages canvas").length >= 1', 30000);
     await js(`document.querySelector('.rail-page[data-page="2"]').click()`);
     await shot('reader');
+
+    // The notes related to it, and all its pages as a grid
+    await js(`setPanelTab('related')`);
+    await until('document.getElementById("panel-related").childElementCount > 0');
+    await shot('reader-related');
+    await js(`setPanelTab('tags')`);
+    await js('document.getElementById("reader-grid-toggle").click()');
+    await wait(1500); // the grid's pages are drawn as they come into view
+    await shot('reader-grid');
+    await js('document.getElementById("reader-rail-toggle").click()');
     await js('document.getElementById("reader-back").click()');
 
     // Annotating a PDF
@@ -276,7 +320,7 @@ app.whenReady().then(async () => {
     await until('document.querySelectorAll("#grid .note img.note-image").length >= 2', 20000);
     await open('Research paper draft');
     await until('document.querySelectorAll("#reader-pages .pdf-page canvas").length > 0', 30000);
-    await js('viewer.setZoom(1.1)');
+    await js('showPanel(false); viewer.setZoom(1.1)');
     await wait(400);
     await js('document.getElementById("reader-annotate").click()');
     await until('!document.getElementById("annot-bar").hidden');
@@ -310,6 +354,8 @@ app.whenReady().then(async () => {
     await js('openSettings("appearance", "general")');
     await setting('folderNav', 'explorer');
     await shot('settings-general');
+    await js('openSettings("downloads")');
+    await shot('settings-downloads');
     await clickText('#nav-library .nav-item', 'All notes');
     await until('ui.page === "library"');
     await folderRow('Work');
@@ -346,7 +392,9 @@ app.whenReady().then(async () => {
     process.exitCode = 1;
   } finally {
     await tablet.stop();
-    fs.rmSync(profile, { recursive: true, force: true });
+    // Chromium writes to the profile until the very end: a helper removes it once the app is gone.
+    const remove = `setTimeout(() => require('fs').rmSync(${JSON.stringify(profile)}, { recursive: true, force: true }), 3000)`;
+    spawn(process.execPath, ['-e', remove], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, detached: true, stdio: 'ignore' }).unref();
     app.exit(process.exitCode ?? 0);
   }
 });

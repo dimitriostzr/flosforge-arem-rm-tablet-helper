@@ -26,6 +26,10 @@
 
 ## What's new in 1.1.0
 
+- **Tags:** the tags you put on notebooks and pages on the tablet, now in the app. Browse them, filter and search by
+  them, and jump straight to a tagged page. They come with the `.rmdoc` backups, so turn those on.
+- **Side panel** in the reader, with the open note's tags, related notes and details, and a **grid of all pages**.
+- **Zoom your way:** fit page, fit width or a set size, and the zoom notes open at.
 - **Annotate PDFs:** pen, highlighter, shapes, text boxes and comments, saved into a copy that's uploaded next to
   the original on the tablet (or waits until you connect it).
 - **Private if you want it:** encrypt the notes folder with a password, and lock the app with a passcode or Touch ID.
@@ -36,6 +40,8 @@
 - **Your view, your way:** thumbnail sizes, a compact list, group by folder, month or type, three ways to show
   subfolders, and pages of 50, 100 or 200 notes.
 - **Settings** in tabs, with Appearance split into General and Themes.
+- **`.rmdoc` backups where you want them:** next to the PDFs, in a `_backups` folder, or in a folder of your own.
+- The window opens where you left it, at the same size.
 - Notes deleted on the tablet now leave the list without pressing Reload.
 
 See the [1.1.0 release notes](https://github.com/dimitriostzr/flosforge-arem-rm-tablet-helper/releases/tag/v1.1.0) for everything.
@@ -77,11 +83,16 @@ FlosForge ArEm Buddy is an independent project, not affiliated with, endorsed by
   to the app window, so notes deleted, added or renamed on the tablet show up without pressing **Reload**.
 - **Search:** note and folder names, and the text inside notes you've downloaded or opened (typed text, imported
   PDFs and EPUBs, and handwriting you converted on the tablet). Ignores case and accents, and shows the matching line.
+- **Tags:** the tags you put on notebooks and pages on the tablet, on the notes and next to the pages. Browse them
+  all, filter by one or several, search them, and open a note right at the tagged page. They come from the `.rmdoc`
+  backups, so those have to be on. They're for finding things: the app never changes them. You can turn tags off.
+- **Side panel:** next to an open note, its tags, the notes related to it, and its details, as wide as you like.
 - **Reader:** pages drawn in the app's theme, with page thumbnails, zoom (or pinch on a trackpad), **Print**, **Open in PDF app**,
   **Export as PNG** and, for PDFs, **Annotate**.
 - **Download:** notes, folders, a filtered view or the whole tablet as PDFs, in the same folders as on the tablet.
   Unchanged notebooks are skipped, and identical files are left untouched so Drive doesn't upload them again.
   - **.rmdoc backups:** each notebook in reMarkable's own format too, which you can upload back, pen strokes and all.
+    Keep them next to the PDFs, in a `_backups` folder, or in any folder you choose.
   - **Older versions:** a notebook's previous copy moves to a dated `_versions` folder instead of being replaced.
   - **When the tablet connects:** download everything once, automatically.
 - **Upload:** PDFs, EPUBs and `.rmdoc` files, with a button or by dragging them onto the window, a folder tile or a
@@ -133,7 +144,7 @@ npm run dist:linux     # Linux AppImages (x86-64 and ARM64), from any system
 npm run dist:win       # Windows installers and portable .exe (x64 and ARM64), on Windows or macOS
 ```
 
-The apps end up in `release/`. More in [Development](#development).
+The apps end up in `dist/`. More in [Development](#development).
 
 ## Using it
 
@@ -168,19 +179,30 @@ The apps end up in `release/`. More in [Development](#development).
 
   These last until the app quits; **Make Default** keeps them, and **Settings → Appearance →
   General** has the defaults, plus where the library opens: All notes, Favorites, Recently
-  modified, or the last place you had open. Search (⌘F / Ctrl F) matches note and folder names, and the text inside notes
+  modified, or the last place you had open. Search (⌘F / Ctrl F) matches note and folder names, tags, and the text inside notes
   that have a PDF on this computer (downloaded or opened), ignoring case and accents. A note
   found by its text shows the matching line. Handwriting has no text unless it was converted on
   the tablet; typed text, imported PDFs and EPUBs do.
   Filters cover type (chips with counts), favorites, modified date and include subfolders;
   from inside a folder, a search can be limited to that folder.
+- **Tags:** **Tags** in the sidebar lists every tag with how many notes have it; pick one or more to see
+  the notes that have them all, with buttons for the tagged pages. The **Tags** filter does the same in any
+  view, as does clicking a tag on a note, and **Clear filter** shows them all again. Filled tags are on the whole note, outlined ones on some of its
+  pages. In the search box, `#word` looks in tags only. In the reader, the page sidebar and grid show each
+  page's tags. Tags are added and removed on the tablet only.
+- **Side panel:** the button at the right of the reader's toolbar, or I, shows and hides it. **Tags** has the
+  note's tags, the current page's, and the pages of each one; **Related** the notes that share the most tags
+  with it, rare ones first; **Details** its folder, dates and saved files. Drag its edge to resize it, or
+  double-click the edge for the standard width. The app remembers all of that. In a narrow window it opens
+  over the pages, only when you ask for it. With tags off, it has the details only.
 - **Reading:** double-click a note (or press Enter) to open it in the reader, which draws the
   pages itself with pdf.js so it follows the app's theme. It has a page counter, zoom
-  (⌘+ / ⌘− / ⌘0 for fit width), **Download** (saves the note like any other download),
+  (⌘+ / ⌘−, ⌘0 fit page, ⌘1 100%, ⌘2 fit width; click the zoom level for a menu), **Download** (saves the note like any other download),
   **Print** (⌘P / Ctrl P: the system print dialog, one page per sheet) and **Open in PDF app**.
   A copy from an earlier download is used when it's current; otherwise the tablet exports it,
   and the PDF is cached until the note changes. Notes with more than
-  one page get a strip of page thumbnails on the left (the **Pages** button hides it): click
+  one page get a strip of page thumbnails on the left (the sidebar button hides it), or a grid of
+  all pages (the grid button, or G): click
   one to jump there; ← / → go to the previous / next page. **Export as PNG** (the picture
   button) saves every page as `Note - page 01.png` into a folder you pick. Clicking anything
   in the sidebar, or Esc, closes the reader.
@@ -231,21 +253,38 @@ The apps end up in `release/`. More in [Development](#development).
   during a download asks first.
 - **Settings** (⌘, / Ctrl ,): four tabs, **Tablet** (address, saved tablets), **Downloads**,
   **Privacy** (encryption, app lock) and **Appearance**, using the whole window; it opens on the
-  tab you used last. Appearance has two pages: **General** (the sidebar's folders as a tree or
-  an explorer, tree lines, folder spacing, and the notes list's defaults, see above) and
+  tab you used last. Appearance has two pages: **General** (the window, the sidebar's folders as a tree or
+  an explorer, tree lines, folder spacing, the notes list's defaults, see above, and the zoom notes open at) and
   **Themes** (light or dark, pages in dark mode, and the colour themes).
+  - **Remember size and position** (on by default, under Appearance → General): the window opens
+    where you left it, at the same size, maximized or in full screen if it was. If the screen it
+    was on isn't connected, it opens in the middle of the main one.
+  - **Zoom** (Appearance → General → Reading): **Fit page** (the default), **Fit width**,
+    **Set size** (50% to 300%), or **Last used**, the zoom you had last, in any note. The reader's
+    zoom menu has **Make Default** for the zoom you're looking at.
+  - **Show tags** (on by default, under Appearance → General → Tags): off, tags aren't shown, searched
+    or read at all.
+  - **Pages** (same card as Zoom): notes open with their pages in a **Sidebar** (the default), as a **Grid**
+    of them all, or **Hidden**.
+  - **Side panel** (same card, on by default): notes open with their tags, related notes and details on the right.
   - **Tablet address** (default `http://10.11.99.1`, with Test and Reset to default).
     **Saved tablets** keeps addresses under a name (up to 20); **Use** switches to one, and
     the sidebar shows its name. **Save Log…** saves the tablet's own log (`/log.txt`) with
     the app version and address on top, for troubleshooting.
-  - **Downloads:** the save-to folder and five switches:
+  - **Downloads:** the notes folder (where everything is saved, the "save-to folder" below) and five switches:
     - **Skip notebooks that haven't changed** (on by default).
-    - **Also save .rmdoc backups** (off): each notebook in reMarkable's own format too, next
-      to its PDF (`Work/Sketches.rmdoc`), re-fetched only when the notebook changes. On
+    - **Also save .rmdoc backups** (off): each notebook in reMarkable's own format too
+      (`Work/Sketches.rmdoc`), with its tags, re-fetched only when the notebook changes. On
       firmware without `/rmdoc`, PDFs are still saved and the result says so.
+      **Keep the backups** sets where they go: next to the PDFs (the default), in `_backups/`
+      in the save-to folder, or in another folder you choose, always in the same folders as on
+      the tablet. Changing it moves the backups you already have, without the tablet. If the
+      folder you chose isn't there (an unplugged drive, say), PDFs are still saved and the result
+      says so. With encryption on, backups in another folder are encrypted too.
     - **Keep older versions** (off): when a notebook changed, its previous PDF (and
       `.rmdoc`) moves to `_versions/` in the save-to folder, under the same folders and dated
       by when it was last edited, e.g. `_versions/Work/Sketches (2026-10-01 09.30).pdf`.
+      Backups kept in a folder outside the save-to folder have their own `_versions/` there.
       Content that didn't change is never versioned.
     - **Download everything when the tablet connects** (off): once per connection, when the
       tablet is plugged in or the app starts with it connected, while the window is open.
@@ -259,7 +298,7 @@ The apps end up in `release/`. More in [Development](#development).
     key derived from a password you choose (at least 8 characters, scrypt). When you turn it
     on you choose whether file names are hidden too (the folder then holds only files like
     `3f9a…c1.arem`) or kept readable (`Work/Sketches.pdf.arem`). The app's own caches
-    (reader copies, thumbnails, search text) are encrypted with the same key.
+    (reader copies, thumbnails, search text, tags) are encrypted with the same key.
     - **There is no recovery.** Nothing stores the password; if you forget it, the notes in
       that folder can't be opened by anyone, including you. The tablet still has its copies.
     - At start the app asks for the password before showing your notes, unless you tick
@@ -298,7 +337,11 @@ The apps end up in `release/`. More in [Development](#development).
   contrast: body text at 7:1 on the page, cards, panels and the sidebar.
   Themes are named after a mood or an object, never after a film, game, book or product.
 
-The USB web interface doesn't provide tags or page counts. Cards show the tablet's own
+The USB web interface doesn't list tags, but a notebook's `.rmdoc` has them, so the app reads them
+from the backups it saved (`src/tags.js`). A tag you add on the tablet shows up after the note is
+downloaded again. Tags are read-only here: nothing over USB can change them on the tablet.
+
+The USB web interface doesn't provide page counts either. Cards show the tablet's own
 thumbnail where the firmware has `/thumbnail/{ID}`, until a PDF of the note is on this computer;
 then page 1 is drawn from it, with the page count. Without either, cards show the page that was
 last open on the tablet.
@@ -360,12 +403,12 @@ without a support channel, so the code is yours to [fork](#fork-it) and fix in y
 
 ## Your data
 
-- **Your notes:** PDFs (and `.rmdoc` backups, and `_versions/`) go to the save-to folder, mirroring the tablet's
+- **Your notes:** PDFs (and `.rmdoc` backups, unless you chose another folder for them, and `_versions/`) go to the save-to folder, mirroring the tablet's
   folders. It's set by the first download and can be changed in Settings. `.remarkable-sync.json` there records what was downloaded, so a later download
   only fetches what changed. With encryption on, every file there ends in `.arem` (the record becomes
   `.remarkable-sync.arem`), and `.arem-vault.json` holds the password check and the wrapped key, but never the
   password or the key itself.
-- **The app's own files:** settings, the reader's PDF cache, thumbnails and the search text live in the app's data
+- **The app's own files:** settings, the reader's PDF cache, thumbnails, the search text and tags live in the app's data
   folder: `~/Library/Application Support/FlosForge ArEm Buddy` on macOS, `%APPDATA%\FlosForge ArEm Buddy` on
   Windows and `~/.config/FlosForge ArEm Buddy` on Linux. Deleting that folder resets the app; your downloaded notes
   stay.
@@ -379,9 +422,11 @@ without a support channel, so the code is yours to [fork](#fork-it) and fix in y
 | ![Library with thumbnails and page counts](docs/screenshots/library.png) | ![Reader with the page strip](docs/screenshots/reader.png) |
 | ![A folder in list view, two notes selected](docs/screenshots/folder-list.png) | ![Search, in the dark Sprawl theme](docs/screenshots/search-dark.png) |
 | ![Annotating a PDF: highlights, shapes and a pen stroke](docs/screenshots/annotate.png) | ![Find a folder, in the tree with tree lines](docs/screenshots/folder-search.png) |
+| ![The Tags view: notes and pages tagged To do](docs/screenshots/tags.png) | ![Favorites in the Phosphor theme](docs/screenshots/favorites-phosphor.png) |
 | ![The folder explorer: Up, the open folder and its subfolders](docs/screenshots/explorer.png) | ![Settings: Appearance → General](docs/screenshots/settings-general.png) |
-| ![Favorites in the Phosphor theme](docs/screenshots/favorites-phosphor.png) | ![Settings: Appearance → Themes](docs/screenshots/settings-themes.png) |
-| ![The welcome dialog on first launch](docs/screenshots/welcome.png) | ![About](docs/screenshots/about.png) |
+| ![Settings: Appearance → Themes](docs/screenshots/settings-themes.png) | ![About](docs/screenshots/about.png) |
+| ![The reader's side panel: notes related by their tags](docs/screenshots/reader-related.png) | ![All pages of a note as a grid, with their tags](docs/screenshots/reader-grid.png) |
+| ![Settings: Downloads, with where backups are kept](docs/screenshots/settings-downloads.png) | ![The welcome dialog on first launch](docs/screenshots/welcome.png) |
 
 The notes in these screenshots are made up. `npm run screenshots` retakes them: it runs the
 real app against the mock tablet with a fake library (`scripts/screenshots.js`).
@@ -410,7 +455,7 @@ On macOS, `npm start` first renames the development copy of Electron (in `node_m
 ### Release builds
 
 ```sh
-npm run dist          # installers for this OS in release/ (Mac: a .dmg each for Apple silicon and Intel)
+npm run dist          # installers for this OS in dist/ (Mac: a .dmg each for Apple silicon and Intel)
 npm run pack          # just the unpacked app, quicker
 npm run dist:linux    # Linux AppImages (x86-64 and ARM64), from any OS
 npm run dist:win      # Windows installers and portable .exe (x64 and ARM64), on Windows or macOS
@@ -459,6 +504,8 @@ src/remarkable.js    HTTP client for the USB web interface (native fetch + timeo
 src/sync.js          Download engine (plain Node, unit-tested)
 src/sanitize.js      File-name sanitizing
 src/config.js        Settings (save-to folder, tablet address, saved tablets, switches) in userData/config.json
+src/windowstate.js   Where the window opens: the remembered size and position, checked against the screens
+src/tags.js          Tags on notebooks and pages, read from the .rmdoc backups (userData/tags)
 src/textindex.js     Text inside notes, for search (userData/text, per note version)
 src/combine.js       Combine into PDF (pdf-lib)
 src/annotate.js      Writes the reader's annotations into a PDF (pdf-lib)
